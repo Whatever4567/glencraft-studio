@@ -1,174 +1,110 @@
 <!doctype html>
-<html lang="en-GB">
+<html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Glencraft</title>
-<meta name="theme-color" content="#07090d">
-<script>
-/* v1.2.267: this site is Glencraft only, so the Choose-a-game lobby is skipped and Glencraft's own menu opens.
-   Off: ?nogtasplit1551 or window.__noGtaSplit1551 = 1 (shows the old chooser). */
-(function () {
-  var s = location.search || '';
-  if (window.__noGtaSplit1551 || /[?&]nogtasplit1551\b/.test(s)) return;
-  if (/[?&]gta=(1|true)\b/.test(s)) { location.replace('https://whatever4567.github.io/GlenTheftAuto/'); return; }
-  var rest = s.replace(/^\?/, '').split('&').filter(function (p) { return p && !/^(gta|glen)=/.test(p); });
-  rest.unshift('glen=1');
-  location.replace('game.html?' + rest.join('&'));
-})();
-</script>
-<style>
-/* Instant first paint: no external CSS, fonts, images or iframes. */
-html,body{margin:0;height:100%;background:#07090d;color:#f3ead0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-#lobbySplash{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#07090d;color:#f3ead0;transition:opacity .4s ease}
-#lobbySplash.out{opacity:0;pointer-events:none}
-#lobbySplash svg{width:36px;height:36px;animation:spin .9s linear infinite}
-#lobbySplash p{margin:0;letter-spacing:.14em;text-transform:uppercase;font-size:13px;opacity:.85}
-@keyframes spin{to{transform:rotate(360deg)}}
-body{margin:0;padding:0;box-sizing:border-box;background:#07090d;overflow:auto}
-.lobby{display:flex;flex-direction:column;align-items:center;justify-content:center;box-sizing:border-box;width:100%;min-height:100%;min-height:100dvh;padding:10px;padding-bottom:max(10px,env(safe-area-inset-bottom))}
-.pickCol{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:12px;padding:2px 0 8px}
-h1{margin:0;font-size:clamp(22px,4vw,38px);letter-spacing:.14em;text-transform:uppercase;text-shadow:0 2px 12px #000;text-align:center}
-.row{display:flex;flex-wrap:wrap;gap:20px;justify-content:center;align-items:stretch}
-a.card{text-decoration:none;color:inherit}.card{appearance:none;-webkit-appearance:none;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:8px;width:clamp(150px,34vw,300px);padding:16px;border-radius:16px;border:2px solid rgba(255,220,160,.28);background:rgba(10,16,24,.88);color:inherit;font:inherit;transition:transform .15s,border-color .15s,box-shadow .15s}
-.card img{width:100%;aspect-ratio:1/1;object-fit:contain;border-radius:10px;background:#000}
-.card b{font-size:clamp(16px,2.4vw,22px);letter-spacing:.06em}
-.card small{opacity:.75;font-size:clamp(12px,1.6vw,15px)}
-.card:hover,.card:focus-visible,.card.focus{outline:none;transform:translateY(-3px) scale(1.02);border-color:#e9b649;box-shadow:0 8px 30px rgba(233,182,73,.25)}
-.card.go{border-color:#e9b649;pointer-events:none}
-.card.go small::after{content:" - loading..."}
-.attr{opacity:.55;font-size:12px;text-align:center;max-width:42em}
-@media (max-width:959px), (max-aspect-ratio:4/3){
-  .lobby{height:auto;min-height:100%;min-height:100dvh}
-  .card{width:clamp(128px,40vw,180px);padding:10px;gap:6px}
-  .card img{aspect-ratio:auto;height:84px;width:auto;max-width:100%}
-  h1{font-size:clamp(18px,5vw,28px)}
-}
-@media (min-width:960px) and (min-aspect-ratio:4/3){
-  .lobby{height:100%;height:100dvh;overflow:hidden;padding:16px}
-  .row{align-items:center}
-  .card img{height:auto}
-  .card{width:clamp(150px,18vw,260px)}
-}
-</style>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0d0f14">
+<title>Glencraft Studio - Model, Sculpt &amp; Skin Workshop</title>
 <link rel="icon" href="assets/ui/icon-192.png">
+<link rel="stylesheet" href="studio/style.css?v=1">
 </head>
 <body>
-<div id="lobbySplash" role="status" aria-live="polite">
-  <svg viewBox="0 0 36 36" width="36" height="36" aria-hidden="true">
-    <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(243,234,208,.18)" stroke-width="3"/>
-    <path d="M18 4 a14 14 0 0 1 14 14" fill="none" stroke="#e9b649" stroke-width="3" stroke-linecap="round"/>
-  </svg>
-  <p>Loading...</p>
-</div>
-<div class="lobby">
-  <div class="pickCol">
-    <h1>Choose a game</h1>
-    <div class="row" role="menu">
-      <button type="button" class="card" id="pickGlen" data-testid="pick-glencraft" data-game="glen" role="menuitem">
-        <img alt="Glencraft" width="360" height="77" src="assets/ui/logo-glencraft-lobby.webp">
-        <b>Glencraft</b><small>Scottish survival</small>
-      </button>
-      <a class="card" id="pickGta" data-testid="pick-glentheftauto" data-game="gta" role="menuitem" href="https://whatever4567.github.io/GlenTheftAuto/">
-        <img alt="GlenTheftAuto" width="360" height="360" src="assets/gta/logo-badge-lobby.webp">
-        <b>GlenTheftAuto</b><small>Clydebank to Glasgow</small>
-      </a>
+<div id="app" data-studio="glencraft-studio">
+  <header id="top">
+    <div class="brand"><span class="logo">GC</span><div><b>Glencraft Studio</b><small id="curName">Pick something to start</small></div></div>
+    <div class="topbtns"><button id="btnUndo" class="ic" title="Undo">↶</button><button id="btnRedo" class="ic" title="Redo">↷</button></div>
+  </header>
+  <main id="stage">
+    <div id="view"><div id="loading" hidden><div class="spin"></div><span id="loadTxt">Loading…</span></div>
+      <div id="hint"></div>
+      <div id="camBar"><button data-cam="front">Front</button><button data-cam="side">Side</button><button data-cam="back">Back</button><button data-cam="close">Close</button><button data-cam="reset">⟲</button></div>
     </div>
-    <div class="attr">Clydebank–Glasgow map data © OpenStreetMap contributors (ODbL).</div>
-  </div>
+    <section id="panel">
+      <div id="pages">
+        <div class="page" id="pg-pick">
+          <input id="search" type="search" placeholder="Search… sheep, player, stone" autocomplete="off">
+          <div id="cats" class="chips"></div>
+          <div id="list"></div>
+        </div>
+        <div class="page" id="pg-skins" hidden>
+          <div id="skinNote" class="note" hidden></div>
+          <h3 id="looksH">Looks</h3><div id="looks" class="chips"></div>
+          <h3>Parts <small>tap a part to work on it</small></h3><div id="parts" class="row"></div>
+          <h3 id="gameH">Game textures</h3><div id="gameSkins" class="grid"></div>
+          <h3>My skins <small>saved on this device</small></h3><div id="mySkins" class="grid"></div>
+          <div class="btns">
+            <button id="saveSkin" class="big go">💾 Save as my skin</button>
+            <button id="upload" class="big">📤 Upload picture</button>
+            <button id="download" class="big">📥 Download picture</button>
+            <button id="resetSkin" class="big warn">↺ Reset to original</button>
+          </div>
+          <input id="fileIn" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+        <div class="page" id="pg-sculpt" hidden>
+          <div class="tools" id="sculptTools"></div>
+          <label class="sl">Brush size <input id="sSize" type="range" min="2" max="60" value="16"></label>
+          <label class="sl">Strength <input id="sStr" type="range" min="1" max="100" value="35"></label>
+          <div class="btns">
+            <button id="sMirror" class="big tog on">⇋ Mirror left/right: ON</button>
+            <button id="sReset" class="big warn">↺ Reset shape</button>
+            <button id="sExport" class="big go">📦 Save 3D model (GLB)</button>
+          </div>
+          <p class="note">Drag on the model to sculpt. Drag off the model or use two fingers to spin and zoom.</p>
+        </div>
+        <div class="page" id="pg-paint" hidden>
+          <div class="tools" id="paintTools"></div>
+          <div class="colrow"><input id="pColor" type="color" value="#c0262d"><div id="palette"></div></div>
+          <label class="sl">Brush size <input id="pSize" type="range" min="1" max="120" value="18"></label>
+          <label class="sl">See-through <input id="pOpa" type="range" min="5" max="100" value="100"></label>
+          <h3>Painting on: <span id="pSlot">-</span></h3>
+          <div id="flat"><div id="flatHold"></div><small>Flat picture - paint here too, it stays in sync</small></div>
+          <h3>Adjust colours</h3>
+          <label class="sl">Hue <input id="aHue" type="range" min="-180" max="180" value="0"></label>
+          <label class="sl">Saturation <input id="aSat" type="range" min="0" max="200" value="100"></label>
+          <label class="sl">Brightness <input id="aBri" type="range" min="20" max="200" value="100"></label>
+          <label class="sl">Contrast <input id="aCon" type="range" min="20" max="200" value="100"></label>
+          <div class="btns">
+            <button id="aApply" class="big go">✔ Apply colour change</button>
+            <button id="aCancel" class="big">✖ Cancel</button>
+            <button id="pSave" class="big go">💾 Save to my skins</button>
+            <button id="pDown" class="big">📥 Download picture</button>
+          </div>
+        </div>
+        <div class="page" id="pg-view" hidden>
+          <h3>Lighting</h3><div id="lights" class="chips"></div>
+          <h3>Animations</h3><div id="anims" class="chips"></div>
+          <div class="btns">
+            <button id="vSpin" class="big tog">⟳ Turntable: OFF</button>
+            <button id="vWire" class="big tog">▦ Wireframe: OFF</button>
+            <button id="vHD" class="big">⬆ Load HD version</button>
+            <button id="vShot" class="big">📸 Save screenshot</button>
+          </div>
+          <p class="note" id="perf"></p>
+        </div>
+      </div>
+      <nav id="tabs">
+        <button data-tab="pick" class="on"><i>☰</i>Pick</button>
+        <button data-tab="skins"><i>🎨</i>Skins</button>
+        <button data-tab="sculpt"><i>✋</i>Sculpt</button>
+        <button data-tab="paint"><i>🖌</i>Paint</button>
+        <button data-tab="view"><i>💡</i>View</button>
+      </nav>
+    </section>
+  </main>
+  <div id="toast"></div>
 </div>
 <script>
-(function () {
-  // Hide the splash once the two small lobby logos (and any fonts) are ready, or after 4s.
-  var splash = document.getElementById('lobbySplash'), shown = 0;
-  function hideSplash() {
-    if (shown || !splash) return;
-    shown = 1;
-    splash.classList.add('out');
-    setTimeout(function () {
-      if (splash && splash.parentNode) splash.parentNode.removeChild(splash);
-    }, 450);
-  }
-  var imgs = [].slice.call(document.querySelectorAll('.card img')), left = imgs.length;
-  function one() { if (--left <= 0) ready(); }
-  function ready() {
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(hideSplash, hideSplash);
-    else hideSplash();
-  }
-  if (!imgs.length) ready();
-  else imgs.forEach(function (img) {
-    if (img.complete && img.naturalWidth) one();
-    else { img.addEventListener('load', one); img.addEventListener('error', one); }
-  });
-  setTimeout(hideSplash, 4000);
-
-  // Lobby: no game code, no audio, no render loop. Picking a card stops any stray page audio and opens that game only.
-  var cards = [].slice.call(document.querySelectorAll('.card')), cur = -1, LAST = 'glen_lobby_game';
-  function preferred() {
-    var last = '';
-    try { last = localStorage.getItem(LAST) || ''; } catch (e) {}
-    var want = (last === 'gta' || last === 'glen') ? last : 'gta';
-    if (SPLIT) want = 'glen';
-    for (var i = 0; i < cards.length; i++) if (cards[i].getAttribute('data-game') === want) return i;
-    return 0;
-  }
-  function focus(i) { cur = (i + cards.length) % cards.length; cards.forEach(function (c, k) { c.classList.toggle('focus', k === cur); }); cards[cur].focus({ preventScroll: true }); }
-  function stopPageAudio() {
-    try {
-      var nodes = document.querySelectorAll('audio,video');
-      for (var i = 0; i < nodes.length; i++) { try { nodes[i].pause(); nodes[i].muted = true; } catch (e) {} }
-    } catch (e) {}
-  }
-  // v1.2.244 (GTA split): GlenTheftAuto lives on its own site. The GTA card only navigates there (same tab):
-  // no GTA code, screens or audio are loaded here. Restore the old in-site GTA: window.__noGtaSplit1551 = 1 or ?nogtasplit1551.
-  var GTA_SITE = 'https://whatever4567.github.io/GlenTheftAuto/';
-  var SPLIT = !(window.__noGtaSplit1551 || /[?&]nogtasplit1551\b/.test(location.search));
-  function launch(el) {
-    if (!el || el.classList.contains('go')) return;
-    el.classList.add('go');
-    stopPageAudio();
-    if (SPLIT && el.getAttribute('data-game') === 'gta') { location.href = GTA_SITE; return; }
-    try { localStorage.setItem(LAST, el.getAttribute('data-game') || ''); } catch (e) {}
-    var q = location.search.replace(/^\?/, '').split('&').filter(function (p) { return p && !/^(gta|glen)=/.test(p); });
-    q.push(el.getAttribute('data-game') + '=1');
-    location.href = 'game.html?' + q.join('&');
-  }
-  window.addEventListener('pageshow', function (e) { if (e.persisted) cards.forEach(function (c) { c.classList.remove('go'); }); });
-  cards.forEach(function (c, k) { c.addEventListener('click', function () { launch(c); }); c.addEventListener('focus', function () { cur = k; }); });
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { focus(cur < 0 ? preferred() : cur - 1); e.preventDefault(); }
-    else if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { focus(cur < 0 ? preferred() : cur + 1); e.preventDefault(); }
-    else if (e.key === 'Enter' || e.key === ' ') {
-      if (cur < 0) focus(preferred());
-      else launch(cards[cur]);
-      e.preventDefault();
-    }
-  });
-  var raf = 0, held = 0;
-  function poll() {
-    var pads = navigator.getGamepads ? navigator.getGamepads() : [], dir = 0, a = 0, b = 0;
-    for (var i = 0; i < pads.length; i++) {
-      var p = pads[i]; if (!p) continue;
-      if ((p.axes[0] || 0) < -0.6 || (p.buttons[14] && p.buttons[14].pressed) || (p.axes[1] || 0) < -0.6 || (p.buttons[12] && p.buttons[12].pressed)) dir = -1;
-      if ((p.axes[0] || 0) > 0.6 || (p.buttons[15] && p.buttons[15].pressed) || (p.axes[1] || 0) > 0.6 || (p.buttons[13] && p.buttons[13].pressed)) dir = 1;
-      if (p.buttons[0] && p.buttons[0].pressed) a = 1;
-      if (p.buttons[1] && p.buttons[1].pressed) b = 1;
-    }
-    if ((dir || a || b) && !held) {
-      held = 1;
-      if (a) { if (cur < 0) focus(preferred()); else launch(cards[cur]); }
-      else if (dir) focus(cur < 0 ? preferred() : cur + dir);
-    }
-    else if (!dir && !a && !b) held = 0;
-    raf = requestAnimationFrame(poll);
-  }
-  window.addEventListener('gamepadconnected', function () { if (cur < 0) focus(preferred()); if (!raf) raf = requestAnimationFrame(poll); });
-  window.addEventListener('gamepaddisconnected', function () { var any = [].slice.call(navigator.getGamepads ? navigator.getGamepads() : []).some(Boolean); if (!any && raf) { cancelAnimationFrame(raf); raf = 0; } });
-  if ([].slice.call(navigator.getGamepads ? navigator.getGamepads() : []).some(Boolean)) { focus(preferred()); raf = requestAnimationFrame(poll); }
-  // Manifest is deferred so the lobby does not fetch 512px PWA icons before first paint.
-  var l = document.createElement('link'); l.rel = 'manifest'; l.href = 'site.webmanifest';
-  window.addEventListener('load', function () { document.head.appendChild(l); });
-})();
+// this repo used to be a copy of the game: clear its old offline helper so the studio always loads fresh
+if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
+if (window.caches) caches.keys().then(ks => ks.forEach(k => /^glencraft-(page|models)/.test(k) && caches.delete(k))).catch(() => {});
 </script>
+<script src="studio/vendor/three.min.js"></script>
+<script src="studio/vendor/OrbitControls.js"></script>
+<script src="studio/vendor/GLTFExporter.js"></script>
+<script src="assets/models/lib.js"></script>
+<script src="studio/classic.js?v=1"></script>
+<script src="studio/catalog-blocks.js?v=1"></script>
+<script src="studio/catalog.js?v=1"></script>
+<script src="studio/app.js?v=1"></script>
 </body>
 </html>

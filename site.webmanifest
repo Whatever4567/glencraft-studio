@@ -1,6 +1,6 @@
 {
-  "name": "Glencraft: Survival 4K",
-  "short_name": "Glencraft",
+  "name": "Glencraft Studio",
+  "short_name": "GC Studio",
   "icons": [
     {
       "src": "assets/ui/icon-192.png",
@@ -21,6 +21,6 @@
   ],
   "display": "standalone",
   "start_url": "./",
-  "background_color": "#140c10",
-  "theme_color": "#140c10"
+  "background_color": "#0d0f14",
+  "theme_color": "#0d0f14"
 }
