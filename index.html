@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0d0f14">
 <title>Glencraft Studio - Model, Sculpt &amp; Skin Workshop</title>
 <link rel="icon" href="assets/ui/icon-192.png">
-<link rel="stylesheet" href="studio/style.css?v=1">
+<link rel="stylesheet" href="studio/style.css?v=2">
 </head>
 <body>
 <div id="app" data-studio="glencraft-studio">
@@ -15,7 +15,7 @@
     <div class="topbtns"><button id="btnUndo" class="ic" title="Undo">↶</button><button id="btnRedo" class="ic" title="Redo">↷</button></div>
   </header>
   <main id="stage">
-    <div id="view"><div id="loading" hidden><div class="spin"></div><span id="loadTxt">Loading…</span></div>
+    <div id="view"><img id="guide" alt="" hidden><button id="lockBtn" title="Lock the view so the model stays still"></button><div id="loading" hidden><div class="spin"></div><span id="loadTxt">Loading…</span></div>
       <div id="hint"></div>
       <div id="camBar"><button data-cam="front">Front</button><button data-cam="side">Side</button><button data-cam="back">Back</button><button data-cam="close">Close</button><button data-cam="reset">⟲</button></div>
     </div>
@@ -28,9 +28,11 @@
         </div>
         <div class="page" id="pg-skins" hidden>
           <div id="skinNote" class="note" hidden></div>
+          <h3 id="versionsH" hidden>Versions <small>other models in this folder</small></h3><div id="versions" class="grid" hidden></div>
           <h3 id="looksH">Looks</h3><div id="looks" class="chips"></div>
           <h3>Parts <small>tap a part to work on it</small></h3><div id="parts" class="row"></div>
           <h3 id="gameH">Game textures</h3><div id="gameSkins" class="grid"></div>
+          <h3 id="histH" hidden>From Glencraft history <small>old looks, tap to try</small></h3><div id="histSkins" class="grid" hidden></div>
           <h3>My skins <small>saved on this device</small></h3><div id="mySkins" class="grid"></div>
           <div class="btns">
             <button id="saveSkin" class="big go">💾 Save as my skin</button>
@@ -38,18 +40,27 @@
             <button id="download" class="big">📥 Download picture</button>
             <button id="resetSkin" class="big warn">↺ Reset to original</button>
           </div>
-          <input id="fileIn" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          <input id="fileIn" type="file" accept="image/*" hidden>
         </div>
         <div class="page" id="pg-sculpt" hidden>
           <div class="tools" id="sculptTools"></div>
           <label class="sl">Brush size <input id="sSize" type="range" min="2" max="60" value="16"></label>
           <label class="sl">Strength <input id="sStr" type="range" min="1" max="100" value="35"></label>
+          <div class="fixbox">
+            <h3>✨ Auto Fix <small>tidies lumps, spikes and wobbly bits</small></h3>
+            <label class="sl">How much <input id="fxStr" type="range" min="5" max="100" value="50"></label>
+            <div class="btns">
+              <button id="fxMirror" class="big tog">⇋ Make both sides match: <b>OFF</b></button>
+              <button id="fxSub" class="big tog">💎 Add more detail (smoother): <b>OFF</b></button>
+              <button id="fxGo" class="big go">✨ Auto Fix</button>
+            </div>
+          </div>
           <div class="btns">
             <button id="sMirror" class="big tog on">⇋ Mirror left/right: ON</button>
             <button id="sReset" class="big warn">↺ Reset shape</button>
             <button id="sExport" class="big go">📦 Save 3D model (GLB)</button>
           </div>
-          <p class="note">Drag on the model to sculpt. Drag off the model or use two fingers to spin and zoom.</p>
+          <p class="note">Drag on the model to sculpt. Tap 🔒 Lock (top right of the model) so it stays still while you work. Unlocked: drag off the model or use two fingers to spin and zoom.</p>
         </div>
         <div class="page" id="pg-paint" hidden>
           <div class="tools" id="paintTools"></div>
@@ -64,11 +75,27 @@
           <label class="sl">Brightness <input id="aBri" type="range" min="20" max="200" value="100"></label>
           <label class="sl">Contrast <input id="aCon" type="range" min="20" max="200" value="100"></label>
           <div class="btns">
+            <button id="pFix" class="big go">✨ Fix paint (seams + true colours)</button>
+            <button id="pUpload" class="big">📤 Put my own picture on this part</button>
             <button id="aApply" class="big go">✔ Apply colour change</button>
             <button id="aCancel" class="big">✖ Cancel</button>
             <button id="pSave" class="big go">💾 Save to my skins</button>
             <button id="pDown" class="big">📥 Download picture</button>
           </div>
+        </div>
+        <div class="page" id="pg-ai" hidden>
+          <h3>✨ AI Photo → 3D</h3>
+          <p class="note">Pick a photo (or a see-through PNG). It goes to a free public AI (Hunyuan3D-2 on Hugging Face), which takes the background off and builds a real 3D shape. Then your photo colours get painted on, and you can sculpt, paint and save it. Takes about 15 seconds to a couple of minutes, depending on the queue.</p>
+          <div class="btns"><button id="aiGo" class="big go">✨ AI Photo → 3D</button></div>
+          <div id="aiStatus" class="note" hidden></div>
+          <h3>📷 Photo guide + Realism <small>works offline, on any model</small></h3>
+          <p class="note">Shows your photo faded behind the model and locks the view. Line the model up, then ✨ Realism paints the photo's colours onto the front (and a mirrored copy on the back), tidies the shape a wee bit and adds fine skin and cloth detail. Undo takes it all off.</p>
+          <div class="btns"><button id="gPick" class="big">📷 Choose photo guide</button></div>
+          <div id="guideTools" hidden>
+            <label class="sl">Photo see-through <input id="gOpa" type="range" min="10" max="100" value="45"></label>
+            <div class="btns"><button id="gReal" class="big go">✨ Realism pass</button><button id="gOff" class="big">✖ Remove photo</button></div>
+          </div>
+          <input id="aiIn" type="file" accept="image/*" hidden><input id="photoIn" type="file" accept="image/*" hidden>
         </div>
         <div class="page" id="pg-view" hidden>
           <h3>Lighting</h3><div id="lights" class="chips"></div>
@@ -87,6 +114,7 @@
         <button data-tab="skins"><i>🎨</i>Skins</button>
         <button data-tab="sculpt"><i>✋</i>Sculpt</button>
         <button data-tab="paint"><i>🖌</i>Paint</button>
+        <button data-tab="ai"><i>📷</i>Photo</button>
         <button data-tab="view"><i>💡</i>View</button>
       </nav>
     </section>
@@ -102,10 +130,13 @@ if (window.caches) caches.keys().then(ks => ks.forEach(k => /^glencraft-(page|mo
 <script src="studio/vendor/OrbitControls.js"></script>
 <script src="studio/vendor/GLTFExporter.js"></script>
 <script src="assets/models/lib.js"></script>
-<script src="studio/classic.js?v=1"></script>
-<script src="studio/catalog-blocks.js?v=1"></script>
-<script src="studio/catalog.js?v=1"></script>
+<script src="studio/classic.js?v=2"></script>
+<script src="studio/mobx.js?v=2"></script>
+<script src="studio/catalog-blocks.js?v=2"></script>
+<script src="studio/catalog.js?v=2"></script>
 <script src="studio/catalog-ai.js?v=1"></script>
-<script src="studio/app.js?v=1"></script>
+<script src="studio/catalog-history.js?v=2"></script>
+<script src="studio/catalog-mobs.js?v=2"></script>
+<script src="studio/app.js?v=2"></script>
 </body>
 </html>

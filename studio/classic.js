@@ -15,7 +15,7 @@ function tex(key){
   img.onerror = () => {}; img.src = CLASSIC.texBase + key + '.' + (TEXEXT[key] || 'jpg');
   return t;
 }
-CLASSIC.tex = tex;
+CLASSIC.tex = tex; CLASSIC.TEXEXT = TEXEXT;
 CLASSIC.clearCache = () => { for (const k in texCache) delete texCache[k]; };
 const faceTex = {};
 function mkFace(kind){

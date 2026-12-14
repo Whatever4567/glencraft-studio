@@ -4,6 +4,7 @@
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const UA = navigator.userAgent, PHONE = /Android|iPhone|iPad|Mobile/i.test(UA) || Math.min(screen.width, screen.height) < 600;
 const TEXMAX = window.STUDIO_TEXMAX = PHONE ? 1024 : 2048, UNDO_MAX = PHONE ? 6 : 12;
+window.STUDIO_V = 2;
 const S = window.STUDIO = {entry: null, root: null, holder: null, slots: [], active: null, mode: 'pick', clips: [], mixer: null, action: null, errors: [], loadId: 0};
 
 /* ---------------- toast ---------------- */
@@ -130,6 +131,11 @@ async function buildEntry(e, hd) {
   if (e.kind === 'block' || e.kind === 'plant') { const b = blockModel(e); return {root: b.g, clips: []}; }
   if (e.classic) { CLASSIC.clearCache(); const look = (e.looks || [])[S.lookIdx || 0] || {}; const o = CLASSIC.build(e.classic, {tam: look.tam}); o.g.traverse(x => { if (x.isMesh) x.geometry = x.geometry.clone(); });
     S.classicWalk = o; return {root: o.g, clips: [], classic: o}; }
+  if (e.proc) { $('#loadTxt').textContent = 'Building ' + e.name + ' from the game code…'; const o = await MOBX.build(e.proc); o.g.traverse(x => { if (x.isMesh) x.geometry = x.geometry.clone(); });
+    const ob = o.obj || {}; const walk = (Array.isArray(ob.legs) && ob.legs.length) || (Array.isArray(ob.arms) && ob.arms.length) ? {legs: ob.legs || [], arms: ob.arms || []} : null; S.classicWalk = walk; return {root: o.g, clips: [], classic: walk}; }
+  if (e.buf) { const ab = await e.buf.arrayBuffer(); const g = await new Promise((res, rej) => getLoader().parse(ab, '', res, rej)); const cap = PHONE ? 40000 : 120000; let tot = 0; g.scene.traverse(o => { if (o.isMesh) tot += triCount(o.geometry); });
+    if (tot > cap) g.scene.traverse(o => { if (o.isMesh) { const t = triCount(o.geometry), ng = lighten(o.geometry, Math.max(500, Math.round(cap * t / tot))); if (ng !== o.geometry) { o.geometry.dispose(); o.geometry = ng; } } });
+    g.scene.traverse(o => { if (o.isMesh) for (const m of [].concat(o.material)) { if (m && m.color && !m.map) m.color.setHex(0xe8e4de); if (m) { m.side = THREE.DoubleSide; } } }); return {root: g.scene, clips: g.animations || []}; }
   const g = await loadGLB(hd && e.hd ? e.hd : e.file); return {root: g.scene, clips: g.animations || []};
 }
 
@@ -196,18 +202,33 @@ function applyLook(i, silent) { const e = S.entry, L = (e.looks || [])[i]; if (!
 /* ---------------- UI: pick list ---------------- */
 let curCat = 'all';
 function renderCats() { $('#cats').innerHTML = ''; for (const [id, n] of CATS) { const b = document.createElement('button'); b.textContent = n; b.className = id === curCat ? 'on' : ''; b.onclick = () => { curCat = id; renderCats(); renderList(); }; $('#cats').appendChild(b); } }
-function renderList() { const q = $('#search').value.trim().toLowerCase(), L = $('#list'); L.innerHTML = ''; let lastCat = null, n = 0;
-  for (const e of CATALOG) { if (curCat !== 'all' && e.cat !== curCat) continue; if (q && !(e.name + ' ' + e.id + ' ' + e.cat).toLowerCase().includes(q)) continue;
+function folderOf(e) { return (window.FOLDERS || {})[e.grp] || [e.name, e.icon]; }
+function renderList() { const q = $('#search').value.trim().toLowerCase(); if (q) return renderFlat(q); const L = $('#list'); L.innerHTML = ''; let lastCat = null, n = 0; const groups = new Map();
+  for (const e of CATALOG) { if (curCat !== 'all' && e.cat !== curCat) continue; const k = e.cat + '|' + (e.grp || e.id); let g = groups.get(k); if (!g) groups.set(k, g = {cat: e.cat, grp: e.grp || e.id, list: []}); g.list.push(e); }
+  for (const g of groups.values()) { if (curCat === 'all' && g.cat !== lastCat) { const h = document.createElement('div'); h.className = 'grp'; h.textContent = (CATS.find(c => c[0] === g.cat) || [0, g.cat])[1]; h.style.gridColumn = '1/-1'; L.appendChild(h); lastCat = g.cat; }
+    const [fname, ficon] = folderOf(g.list[0]); if (g.list.length === 1) { L.appendChild(itemBtn(g.list[0])); n++; continue; }
+    const open = S.openFolder === g.grp || g.list.includes(S.entry) && S.openFolder !== '-' + g.grp, f = document.createElement('button'); f.className = 'item folder' + (open ? ' open' : ''); f.dataset.folder = g.grp;
+    const skins = g.list.reduce((s, e) => s + (e.skins || e.extra || []).length + (e.looks || []).length, 0), hist = g.list.filter(e => e.hist).length + g.list.reduce((s, e) => s + (e.extra || e.skins || []).filter(x => x.hist).length, 0);
+    f.innerHTML = '<span class="ico"></span><span><b></b><small></small></span><em>' + (open ? '▾' : '▸') + '</em>'; const ico = f.querySelector('.ico'); const th = (g.list.find(e => e.thumb && !e.hist) || {}).thumb; if (th) ico.style.backgroundImage = 'url(' + th + ')'; else ico.textContent = ficon || '📁';
+    f.querySelector('b').textContent = '📁 ' + fname; f.querySelector('small').textContent = g.list.length + ' versions' + (skins ? ' · ' + skins + ' skins' : '') + (hist ? ' · ' + hist + ' from history' : '');
+    f.onclick = () => { S.openFolder = open ? '-' + g.grp : g.grp; renderList(); }; L.appendChild(f); n++;
+    if (open) for (const e of g.list) { const b = itemBtn(e); b.classList.add('sub'); L.appendChild(b); } }
+  if (!n) L.innerHTML = '<div class="empty">Nothing here yet.</div>'; }
+function itemBtn(e) { const b = document.createElement('button'); b.className = 'item' + (S.entry === e ? ' on' : ''); b.dataset.id = e.id; const cnt = countSkins(e);
+  b.innerHTML = '<span class="ico"></span><span><b></b><small></small></span>'; const ico = b.querySelector('.ico'); if (e.thumb) ico.style.backgroundImage = 'url(' + e.thumb + ')'; else ico.textContent = e.icon || '•';
+  b.querySelector('b').textContent = e.name; b.querySelector('small').textContent = cnt; b.onclick = () => { select(e).then(() => setTab('skins')); }; return b; }
+function renderFlat(q) { const L = $('#list'); L.innerHTML = ''; let lastCat = null, n = 0;
+  for (const e of CATALOG) { if (curCat !== 'all' && e.cat !== curCat) continue; if (q && !(e.name + ' ' + e.id + ' ' + e.cat + ' ' + folderOf(e)[0]).toLowerCase().includes(q)) continue;
     if (curCat === 'all' && e.cat !== lastCat) { const h = document.createElement('div'); h.className = 'grp'; h.textContent = (CATS.find(c => c[0] === e.cat) || [0, e.cat])[1]; h.style.gridColumn = '1/-1'; L.appendChild(h); lastCat = e.cat; }
     const b = document.createElement('button'); b.className = 'item' + (S.entry === e ? ' on' : ''); b.dataset.id = e.id; const cnt = countSkins(e);
     b.innerHTML = '<span class="ico"></span><span><b></b><small></small></span>'; const ico = b.querySelector('.ico'); if (e.thumb) ico.style.backgroundImage = 'url(' + e.thumb + ')'; else ico.textContent = e.icon || '•';
     b.querySelector('b').textContent = e.name; b.querySelector('small').textContent = cnt;
     b.onclick = () => { select(e).then(() => setTab('skins')); }; L.appendChild(b); n++; }
   if (!n) L.innerHTML = '<div class="empty">Nothing called that - try another word.</div>'; }
-function countSkins(e) { const x = (e.skins || e.extra || []).length, l = (e.looks || []).length; const parts = []; if (e.kind === 'block' || e.kind === 'plant') parts.push(x + ' texture' + (x === 1 ? '' : 's')); else { parts.push(e.classic ? 'Built in code' : 'Model'); if (x) parts.push(x + ' extra texture' + (x === 1 ? '' : 's')); if (l) parts.push(l + ' looks'); } if (e.heavy) parts.push('big file'); return parts.join(' · '); }
+function countSkins(e) { const x = (e.skins || e.extra || []).length, l = (e.looks || []).length; const parts = []; if (e.kind === 'block' || e.kind === 'plant') parts.push(x + ' texture' + (x === 1 ? '' : 's')); else { parts.push(e.hist ? 'From ' + new Date(e.hist).toLocaleDateString('en-GB', {month: 'short', year: 'numeric'}) : e.ai ? 'Made by AI' : (e.classic || e.proc) ? 'Built in code' : 'Model'); if (x) parts.push(x + ' extra texture' + (x === 1 ? '' : 's')); if (l) parts.push(l + ' looks'); } if (e.heavy) parts.push('big file'); return parts.join(' · '); }
 
 /* ---------------- UI: skins ---------------- */
-function renderAll() { renderList(); renderLooks(); renderParts(); renderGameSkins(); renderMySkins(); renderAnims(); const e = S.entry;
+function renderAll() { renderList(); renderVersions(); renderHist(); renderLooks(); renderParts(); renderGameSkins(); renderMySkins(); renderAnims(); const e = S.entry;
   $('#skinNote').hidden = !(e && e.note); if (e && e.note) $('#skinNote').textContent = e.note; $('#vHD').hidden = !(e && e.hd); $('#vHD').textContent = S.hd ? '⬇ Back to phone version' : '⬆ Load HD version (big)'; }
 function renderLooks() { const box = $('#looks'), e = S.entry, L = (e && e.looks) || []; $('#looksH').hidden = box.hidden = !L.length; box.innerHTML = '';
   L.forEach((l, i) => { const b = document.createElement('button'); b.textContent = l.name; b.className = i === (S.lookIdx || 0) ? 'on' : ''; b.onclick = () => applyLook(i); box.appendChild(b); }); }
@@ -222,7 +243,7 @@ function renderGameSkins() { const box = $('#gameSkins'), e = S.entry; box.inner
   const cards = [];
   // textures built into the model file, one per part
   if (!e.kind) for (const sl of S.slots) if (sl.orig.map) cards.push({name: sl.label + ' (built in)', thumbFn: () => slotThumb({mat: {map: sl.orig.map, color: null}}, 96), apply: () => { setSlotMap(sl, sl.orig.map); }, on: sl.mat.map === sl.orig.map && !sl.paint});
-  for (const s of (e.skins || e.extra || [])) { if (s.hd && PHONE) continue; cards.push({name: s.name, thumb: s.thumb, file: s.file, apply: () => applyFileSkin(s), on: S.slots.some(x => x.curSkin === s.id)}); }
+  for (const s of (e.skins || e.extra || [])) { if (s.hd && PHONE) continue; if (s.hist) continue; cards.push({name: s.name, thumb: s.thumb, file: s.file, apply: () => applyFileSkin(s), on: S.slots.some(x => x.curSkin === s.id)}); }
   $('#gameH').textContent = 'Game textures for ' + e.name + ' (' + cards.length + ')';
   if (!cards.length) box.innerHTML = '<div class="empty">This one is coloured in code with no picture files - tap a part, then use Paint to make it a texture, or Upload a picture.</div>';
   for (const c of cards) { const d = document.createElement('button'); d.className = 'card' + (c.on ? ' on' : ''); d.innerHTML = '<div class="th"></div><span></span>'; const th = d.querySelector('.th');
@@ -235,10 +256,22 @@ async function applyFileSkin(s) { const sl = slotFor(s.slot); if (!sl) return; $
     (S.extraTex = S.extraTex || []).push(t); setSlotMap(sl, t); sl.curSkin = s.id; S.active = sl; toast(s.name + ' on ' + sl.label); }
   catch (err) { toast(String(err.message || err)); } finally { $('#loading').hidden = true; } }
 
+function folderList(e) { return e ? CATALOG.filter(x => (x.grp || x.id) === (e.grp || e.id)) : []; }
+function renderVersions() { const box = $('#versions'), e = S.entry, L = folderList(e); $('#versionsH').hidden = box.hidden = L.length < 2; box.innerHTML = ''; if (L.length < 2) return;
+  $('#versionsH').firstChild.textContent = '📁 ' + folderOf(e)[0] + ' - versions ';
+  for (const x of L) { const b = document.createElement('button'); b.className = 'card' + (x === e ? ' on' : ''); b.innerHTML = '<div class="th"></div><span></span>'; const th = b.querySelector('.th'); if (x.thumb) th.style.backgroundImage = 'url(' + x.thumb + ')'; else th.textContent = x.icon || '•';
+    b.querySelector('span').textContent = x.name; b.onclick = () => select(x); box.appendChild(b); } }
+function renderHist() { const box = $('#histSkins'), e = S.entry; box.innerHTML = ''; if (!e) return; const cards = [];
+  for (const x of folderList(e)) if (x.hist && x !== e) cards.push({name: x.histName || x.name, thumb: x.thumb, apply: () => select(x), on: false});
+  for (const s of (e.skins || e.extra || [])) if (s.hist) cards.push({name: s.name, thumb: s.thumb, apply: () => applyFileSkin(s), on: S.slots.some(x => x.curSkin === s.id)});
+  $('#histH').hidden = box.hidden = !cards.length; $('#histH').firstChild.textContent = '🕰 From Glencraft history (' + cards.length + ') ';
+  for (const c of cards) { const d = document.createElement('button'); d.className = 'card' + (c.on ? ' on' : ''); d.innerHTML = '<div class="th"></div><span></span>'; if (c.thumb) d.querySelector('.th').style.backgroundImage = 'url(' + c.thumb + ')'; d.querySelector('span').textContent = c.name; d.title = c.name;
+    d.onclick = async () => { await c.apply(); renderHist(); renderParts(); }; box.appendChild(d); } }
+
 /* ---------------- my skins: saved on the device (IndexedDB) ---------------- */
-const DB = (() => { let p = null; const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('glencraft-studio', 1); r.onupgradeneeded = () => { const s = r.result.createObjectStore('skins', {keyPath: 'id'}); s.createIndex('mob', 'mob'); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
-  const tx = (mode, fn) => open().then(db => new Promise((res, rej) => { const t = db.transaction('skins', mode), st = t.objectStore('skins'); let out; const r = fn(st); if (r) r.onsuccess = () => out = r.result; t.oncomplete = () => res(out); t.onerror = () => rej(t.error); }));
-  return {all: mob => tx('readonly', st => st.index('mob').getAll(mob)), put: v => tx('readwrite', st => st.put(v)), del: id => tx('readwrite', st => st.delete(id)), get: id => tx('readonly', st => st.get(id))}; })();
+const DB = (() => { let p = null; const open = () => p || (p = new Promise((res, rej) => { const r = indexedDB.open('glencraft-studio', 2); r.onupgradeneeded = () => { const db = r.result; if (!db.objectStoreNames.contains('skins')) { const s = db.createObjectStore('skins', {keyPath: 'id'}); s.createIndex('mob', 'mob'); } if (!db.objectStoreNames.contains('models')) db.createObjectStore('models', {keyPath: 'id'}); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const tx = (mode, fn, store) => open().then(db => new Promise((res, rej) => { const t = db.transaction(store || 'skins', mode), st = t.objectStore(store || 'skins'); let out; const r = fn(st); if (r) r.onsuccess = () => out = r.result; t.oncomplete = () => res(out); t.onerror = () => rej(t.error); }));
+  return {all: mob => tx('readonly', st => st.index('mob').getAll(mob)), put: v => tx('readwrite', st => st.put(v)), del: id => tx('readwrite', st => st.delete(id)), get: id => tx('readonly', st => st.get(id)), putModel: v => tx('readwrite', st => st.put(v), 'models'), allModels: () => tx('readonly', st => st.getAll(), 'models'), delModel: id => tx('readwrite', st => st.delete(id), 'models')}; })();
 const toBlob = c => new Promise(res => c.toBlob(res, 'image/png'));
 function slotCanvas(sl) { if (sl.paint) return sl.paint.canvas; const im = sl.mat.map && sl.mat.map.image; return im && (im.width || im.naturalWidth) ? imgToCanvas(im) : null; }
 function changedSlots() { return S.slots.filter(sl => !sl.sprite && (sl.paint || sl.mat.map !== sl.orig.map || (sl.mat.color && sl.orig.color != null && sl.mat.color.getHex() !== sl.orig.color))); }
@@ -270,7 +303,12 @@ async function downloadActive() { const sl = S.active; if (!sl) return toast('Pi
   download(await toBlob(c), fileName(sl.label + '.png')); toast('Downloading ' + sl.label + ' picture'); }
 function uploadTo(file) { const sl = S.active; if (!sl || !file) return; const u = URL.createObjectURL(file);
   loadImage(u).then(img => { URL.revokeObjectURL(u); const c = imgToCanvas(img), t = new THREE.CanvasTexture(c), o = sl.orig.map || sl.mat.map; t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; if (o) { t.flipY = o.flipY; t.wrapS = o.wrapS; t.wrapT = o.wrapT; t.repeat.copy(o.repeat); t.offset.copy(o.offset); } else { t.flipY = false; ensureUV(sl); }
-    (S.extraTex = S.extraTex || []).push(t); setSlotMap(sl, t); renderParts(); renderGameSkins(); if (S.mode === 'paint') enterPaint(); toast('Your picture is on ' + sl.label); }).catch(e => toast(String(e.message || e))); }
+    (S.extraTex = S.extraTex || []).push(t); setSlotMap(sl, t); renderParts(); renderGameSkins(); if (S.mode === 'paint') enterPaint(); needsRender = true;
+    const nm = 'My picture - ' + sl.label + ' (' + (file.name || 'photo').replace(/\.[a-z0-9]+$/i, '').slice(0, 20) + ')'; return saveMySkin(nm).then(() => toast('Your picture is on ' + sl.label + ' and saved in My skins')); }).catch(e => toast(String(e.message || e))); }
+
+function ng_fb(g, b, sz, uv) { const p = g.attributes.position; for (let t = 0; t < p.count; t += 3) { let nz = 0; const a = new THREE.Vector3().fromBufferAttribute(p, t), c1 = new THREE.Vector3().fromBufferAttribute(p, t + 1), c2 = new THREE.Vector3().fromBufferAttribute(p, t + 2); nz = c1.sub(a).cross(c2.sub(a)).z;
+    for (let j = t; j < t + 3 && j < p.count; j++) { const X = (p.getX(j) - b.min.x) / (sz.x || 1), Y = (p.getY(j) - b.min.y) / (sz.y || 1); uv[j * 2] = nz >= 0 ? 0.01 + X * 0.48 : 0.51 + (1 - X) * 0.48; uv[j * 2 + 1] = 0.01 + (1 - Y) * 0.98; } }
+  g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); g.computeVertexNormals(); }
 
 /* ---------------- shared: pointer -> model hit ---------------- */
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
@@ -327,7 +365,8 @@ function grabMove(cx, cy) { const G = stroke.grab, r = renderer.domElement.getBo
     p.needsUpdate = true; stroke.touched = stroke.touched || new Set(); stroke.touched.add(s.m); } needsRender = true; }
 function sculptEnd() { if (!stroke) return; const t = stroke.touched; if (t && t.size) { const rec = {type: 'shape', items: []}; for (const m of t) { m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere(); rec.items.push({m, before: stroke.before.get(m), after: new Float32Array(m.geometry.attributes.position.array)}); } pushUndo(rec); } stroke = null; needsRender = true; }
 function setShape(m, arr) { const p = m.geometry.attributes.position; p.array.set(arr); p.needsUpdate = true; m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere(); }
-function resetShape() { const rec = {type: 'shape', items: []}; for (const m of meshes()) { const sc = m.geometry.userData.sc; if (!sc) continue; rec.items.push({m, before: new Float32Array(m.geometry.attributes.position.array), after: sc.orig.slice()}); setShape(m, sc.orig); } if (rec.items.length) pushUndo(rec); needsRender = true; toast('Shape back to the original'); }
+function resetShape() { const gr = {type: 'geo', items: []}; for (const m of meshes()) if (m.userData.origGeo && m.geometry !== m.userData.origGeo) { gr.items.push({m, before: m.geometry, after: m.userData.origGeo}); m.geometry = m.userData.origGeo; }
+  const rec = {type: 'shape', items: []}; for (const m of meshes()) { const sc = m.geometry.userData.sc; if (!sc) continue; rec.items.push({m, before: new Float32Array(m.geometry.attributes.position.array), after: sc.orig.slice()}); setShape(m, sc.orig); } if (gr.items.length || rec.items.length) pushUndo({type: 'multi', recs: [gr, rec]}); needsRender = true; toast('Shape back to the original'); }
 function exportGLB() { if (!S.root) return; const ex = new THREE.GLTFExporter(); toast('Packing your 3D model…'); stopAnim();
   const done = r => { download(new Blob([r], {type: 'model/gltf-binary'}), fileName('sculpt.glb')); toast('Downloading your 3D model'); S.lastExport = r.byteLength; };
   try { ex.parse(S.root, done, {binary: true, animations: S.clips, onlyVisible: true, maxTextureSize: TEXMAX}); }
@@ -338,14 +377,19 @@ S.undo = []; S.redo = [];
 function pushUndo(r) { S.undo.push(r); if (S.undo.length > UNDO_MAX) S.undo.shift(); S.redo = []; updUndo(); }
 function undo() { const r = S.undo.pop(); if (!r) return; doRec(r, 'before'); S.redo.push(r); updUndo(); toast('Undone'); }
 function redo() { const r = S.redo.pop(); if (!r) return; doRec(r, 'after'); S.undo.push(r); updUndo(); toast('Redone'); }
-function doRec(r, k) { if (r.type === 'shape') for (const it of r.items) setShape(it.m, it[k]); else if (r.type === 'paint') { r.pt.ctx.putImageData(r[k], 0, 0); texDirty.add(r.pt.tex); renderParts(); } needsRender = true; }
+function doRec(r, k) { if (r.type === 'multi') { const L = k === 'before' ? r.recs.slice().reverse() : r.recs; for (const x of L) doRec(x, k); return; }
+  if (r.type === 'geo') { for (const it of r.items) { it.m.geometry = it[k]; } needsRender = true; return; }
+  if (r.type === 'mat') { const m = r.m, v = r[k]; if (m.color && v.color != null) m.color.setHex(v.color); m.vertexColors = !!v.vc; if ('nm' in v) m.normalMap = v.nm; m.needsUpdate = true; needsRender = true; return; }
+  if (r.type === 'shape') for (const it of r.items) setShape(it.m, it[k]); else if (r.type === 'paint') { r.pt.ctx.putImageData(r[k], 0, 0); texDirty.add(r.pt.tex); renderParts(); } needsRender = true; }
 function updUndo() { $('#btnUndo').disabled = !S.undo.length; $('#btnRedo').disabled = !S.redo.length; }
 
 /* ---------------- paint ---------------- */
 const PTOOLS = [['brush', '🖌', 'Brush'], ['fill', '🪣', 'Fill'], ['pick', '💧', 'Pick colour'], ['erase', '🧽', 'Rubber']];
 const PALETTE = ['#ffffff', '#111111', '#7a5636', '#c0262d', '#1d4a2c', '#16264f', '#e6c84a', '#d8c3ad', '#e0ac86', '#8c8a86', '#3fb6ff', '#ff7ac8'];
 let ptool = 'brush';
-function ensureUV(sl) { for (const m of sl.meshes) { const g = m.geometry; if (g.attributes.uv) continue; g.computeBoundingBox(); const b = g.boundingBox, sz = b.getSize(new THREE.Vector3()), p = g.attributes.position, n = g.attributes.normal, uv = new Float32Array(p.count * 2);
+function ensureUV(sl, mode) { for (const m of sl.meshes) { const g = m.geometry; if (g.attributes.uv) continue; g.computeBoundingBox(); const b = g.boundingBox, sz = b.getSize(new THREE.Vector3()), p = g.attributes.position, n = g.attributes.normal, uv = new Float32Array(p.count * 2);
+    if (mode === 'fb' || (S.entry && S.entry.ai)) { // front half / back half of the picture, like a photo from the front and one from behind
+      if (g.index) { const ng = g.toNonIndexed(); m.geometry = ng; g.dispose(); return ensureUV(sl, 'fb'); } ng_fb(g, b, sz, uv); continue; }
     // simple box wrap: each side of the model gets its own square of the picture
     for (let i = 0; i < p.count; i++) { const ax = Math.abs(n.getX(i)), ay = Math.abs(n.getY(i)), az = Math.abs(n.getZ(i)); let u, v, cell;
       const X = (p.getX(i) - b.min.x) / (sz.x || 1), Y = (p.getY(i) - b.min.y) / (sz.y || 1), Z = (p.getZ(i) - b.min.z) / (sz.z || 1);
@@ -389,7 +433,7 @@ function adjDone(keep) { if (!adjBase) return; const pt = adjBase.pt; if (keep) 
 // capture phase on the wrapper: if a brush stroke starts on the model, the camera does not move
 let activeId = null, touches = 0;
 view.addEventListener('pointerdown', ev => { touches++; if (touches > 1) { if (activeId != null) { endStroke(); } return; }
-  if (S.mode !== 'sculpt' && S.mode !== 'paint') return; if (ev.target !== renderer.domElement) return; const h = hitAt(ev.clientX, ev.clientY); if (!h) return;
+  if (S.mode !== 'sculpt' && S.mode !== 'paint') return; if (ev.target !== renderer.domElement) return; const h = hitAt(ev.clientX, ev.clientY); if (!h) { if (S.locked) ev.stopPropagation(); return; }
   ev.stopPropagation(); activeId = ev.pointerId; try { renderer.domElement.setPointerCapture(ev.pointerId); } catch (_) {}
   if (S.mode === 'sculpt') sculptStart(h, ev.clientX, ev.clientY);
   else { const sl = S.slots.find(s => s.mat === [].concat(h.object.material)[h.face && h.face.materialIndex || 0]) || S.active; if (sl !== S.active) { S.active = sl; enterPaint(); } if (!h.uv) { ensureUV(sl); return; } const pt = paintTarget(sl); paintBegin(pt, uvToPx(pt, h.uv)); } }, true);
@@ -406,9 +450,211 @@ flat.addEventListener('pointerdown', ev => { const sl = S.active; if (!sl || !sl
 flat.addEventListener('pointermove', ev => { if (ev.pointerId !== fId || !pstroke) return; paintMove(fxy(ev, pstroke.pt)); });
 const fup = ev => { if (ev.pointerId !== fId) return; fId = null; paintEnd(); }; flat.addEventListener('pointerup', fup); flat.addEventListener('pointercancel', fup);
 
+
+/* ---------------- LOCK: freeze the camera so every touch paints or sculpts ---------------- */
+function setLock(on, quiet) { S.locked = !!on; controls.enabled = !S.locked; controls.enableDamping = !S.locked;
+  if (S.locked && spin) { spin = false; $('#vSpin').classList.remove('on'); $('#vSpin').textContent = '⟳ Turntable: OFF'; }
+  view.classList.toggle('locked', S.locked); const b = $('#lockBtn'); b.classList.toggle('on', S.locked);
+  b.innerHTML = S.locked ? '<i>🔒</i><b>LOCKED</b><small>tap to unlock</small>' : '<i>🔓</i><b>Lock view</b><small>keep it still</small>'; needsRender = true;
+  if (!quiet) toast(S.locked ? 'Locked - the model stays put, every touch paints or sculpts' : 'Unlocked - spin and zoom again'); }
+
+/* ---------------- ✨ AUTO FIX: tidy a lumpy sculpt ---------------- */
+const triCount = g => (g.index ? g.index.count : g.attributes.position.count) / 3;
+function csrOf(m) { const sc = prepSculpt(m); if (sc.csr) return sc.csr; const reps = sc.reps, n = reps.length, where = new Int32Array(m.geometry.attributes.position.count).fill(-1);
+  for (let k = 0; k < n; k++) where[reps[k]] = k; const off = new Int32Array(n + 1); for (let k = 0; k < n; k++) { const s = sc.nb.get(reps[k]); off[k + 1] = off[k] + (s ? s.size : 0); }
+  const nbr = new Int32Array(off[n]); for (let k = 0; k < n; k++) { const s = sc.nb.get(reps[k]); let j = off[k]; if (s) for (const v of s) nbr[j++] = where[v]; }
+  return sc.csr = {off, nbr, n, reps}; }
+function subdivide(g) { // every triangle becomes 4 (midpoint split); keeps parts, picture mapping and bones
+  const n0 = g.attributes.position.count, idx = g.index ? g.index.array : null, T = triCount(g), edges = new Map(); let nv = n0;
+  const vi = t => idx ? idx[t] : t, mids = new Uint32Array(T * 3);
+  for (let t = 0; t < T; t++) for (let e = 0; e < 3; e++) { const a = vi(t * 3 + e), b = vi(t * 3 + (e + 1) % 3), key = a < b ? a * 4294967296 + b : b * 4294967296 + a; let m = edges.get(key); if (m === undefined) { m = nv++; edges.set(key, m); } mids[t * 3 + e] = m; }
+  const out = new THREE.BufferGeometry();
+  for (const name in g.attributes) { const A = g.attributes[name], s = A.itemSize, arr = new (A.array.constructor)(nv * s); arr.set(A.array.subarray(0, n0 * s)); const avg = !/skin/.test(name);
+    for (const [key, m] of edges) { const a = Math.floor(key / 4294967296), b = key - a * 4294967296; for (let c = 0; c < s; c++) arr[m * s + c] = avg ? (A.array[a * s + c] + A.array[b * s + c]) / 2 : A.array[a * s + c]; }
+    out.setAttribute(name, new THREE.BufferAttribute(arr, s, A.normalized)); }
+  const ni = new Uint32Array(T * 12); for (let t = 0; t < T; t++) { const a = vi(t * 3), b = vi(t * 3 + 1), c = vi(t * 3 + 2), ab = mids[t * 3], bc = mids[t * 3 + 1], ca = mids[t * 3 + 2], o = t * 12;
+    ni.set([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], o); }
+  out.setIndex(new THREE.BufferAttribute(ni, 1)); for (const gr of g.groups) out.addGroup(gr.start * 4, gr.count * 4, gr.materialIndex); out.userData = {prepped: 1}; return out; }
+function syncDups(p, sc) { for (const [i, d] of sc.dups) for (const j of d) p.setXYZ(j, p.getX(i), p.getY(i), p.getZ(i)); }
+function smoothNormalsAcrossSeams(g, sc) { const nn = g.attributes.normal; if (!nn) return; for (const [i, d] of sc.dups) { let x = nn.getX(i), y = nn.getY(i), z = nn.getZ(i); for (const j of d) { x += nn.getX(j); y += nn.getY(j); z += nn.getZ(j); } const l = Math.hypot(x, y, z) || 1; nn.setXYZ(i, x / l, y / l, z / l); for (const j of d) nn.setXYZ(j, x / l, y / l, z / l); } nn.needsUpdate = true; }
+function autoFix(o) { o = o || {}; if (!S.root) return null; stopAnim(); const k = Math.max(0.01, Math.min(1, o.strength == null ? +$('#fxStr').value / 100 : o.strength));
+  const doMirror = o.mirror == null ? $('#fxMirror').classList.contains('on') : o.mirror, doSub = o.subdiv == null ? $('#fxSub').classList.contains('on') : o.subdiv;
+  const ms = meshes().filter(m => m.geometry.attributes.position && !m.isSprite); let tris = 0; for (const m of ms) tris += triCount(m.geometry);
+  const CAP = PHONE ? 60000 : 200000, rec = {type: 'geo', items: []}; let spikes = 0, skipped = 0;
+  for (const m of ms) { const before = m.geometry; if (!m.userData.origGeo) m.userData.origGeo = before; let g = before.clone(); g.userData = {prepped: 1};
+    if (doSub && !(g.morphAttributes.position && g.morphAttributes.position.length)) { const add = triCount(g) * 3; if (tris + add <= CAP) { const g2 = subdivide(g); g.dispose(); g = g2; tris += add; } else skipped++; }
+    m.geometry = g; rec.items.push({m, before, after: g}); }
+  // 1) spikes: points sticking out far further than their neighbours get pulled back in
+  for (const m of ms) { const g = m.geometry, p = g.attributes.position, sc = prepSculpt(m), C = csrOf(m), n = C.n, P = new Float32Array(n * 3);
+    for (let q = 0; q < n; q++) { const i = C.reps[q]; P[q * 3] = p.getX(i); P[q * 3 + 1] = p.getY(i); P[q * 3 + 2] = p.getZ(i); }
+    const D = new Float32Array(n), E = new Float32Array(n), A = new Float32Array(n * 3);
+    for (let q = 0; q < n; q++) { const a = C.off[q], b = C.off[q + 1]; if (b <= a) continue; let ax = 0, ay = 0, az = 0, el = 0; for (let j = a; j < b; j++) { const r = C.nbr[j] * 3; ax += P[r]; ay += P[r + 1]; az += P[r + 2]; el += Math.hypot(P[r] - P[q * 3], P[r + 1] - P[q * 3 + 1], P[r + 2] - P[q * 3 + 2]); }
+      const c = b - a; ax /= c; ay /= c; az /= c; A[q * 3] = ax; A[q * 3 + 1] = ay; A[q * 3 + 2] = az; D[q] = Math.hypot(P[q * 3] - ax, P[q * 3 + 1] - ay, P[q * 3 + 2] - az); E[q] = el / c; }
+    const sorted = Float32Array.from(D).sort(), med = sorted[(n / 2) | 0] || 0, T = 1.6 - 0.6 * k;
+    for (let q = 0; q < n; q++) if (E[q] > 0 && D[q] / E[q] > T && D[q] > med * 2.5) { P[q * 3] = A[q * 3]; P[q * 3 + 1] = A[q * 3 + 1]; P[q * 3 + 2] = A[q * 3 + 2]; spikes++; }
+    // 2) Taubin smoothing: smooths bumps without shrinking the model
+    const it = Math.round(1 + 9 * k) * (doSub ? 2 : 1), L = new Float32Array(n * 3);
+    for (let s = 0; s < it * 2; s++) { const f = s % 2 ? -0.53 : 0.5;
+      for (let q = 0; q < n; q++) { const a = C.off[q], b = C.off[q + 1]; if (b <= a) { L[q * 3] = L[q * 3 + 1] = L[q * 3 + 2] = 0; continue; } let ax = 0, ay = 0, az = 0; for (let j = a; j < b; j++) { const r = C.nbr[j] * 3; ax += P[r]; ay += P[r + 1]; az += P[r + 2]; } const c = b - a; L[q * 3] = ax / c - P[q * 3]; L[q * 3 + 1] = ay / c - P[q * 3 + 1]; L[q * 3 + 2] = az / c - P[q * 3 + 2]; }
+      for (let q = 0; q < n * 3; q++) P[q] += f * L[q]; }
+    for (let q = 0; q < n; q++) p.setXYZ(C.reps[q], P[q * 3], P[q * 3 + 1], P[q * 3 + 2]); syncDups(p, sc); p.needsUpdate = true; }
+  // 3) make both sides match (left and right of the model, across all its pieces)
+  let paired = 0; if (doMirror && S.holder) { S.holder.updateMatrixWorld(true); const hInv = new THREE.Matrix4().copy(S.holder.matrixWorld).invert(), all = [], v = new THREE.Vector3();
+    for (const m of ms) { const sc = prepSculpt(m), p = m.geometry.attributes.position, toH = new THREE.Matrix4().multiplyMatrices(hInv, m.matrixWorld); for (const i of sc.reps) { v.fromBufferAttribute(p, i).applyMatrix4(toH); all.push([m, i, v.x, v.y, v.z]); } }
+    const cell = Math.max(S.size.x, S.size.y, S.size.z) * 0.012 || 0.01, grid = new Map(), key = (x, y, z) => Math.round(x / cell) + ',' + Math.round(y / cell) + ',' + Math.round(z / cell);
+    for (const a of all) if (a[2] < 0) { const kk = key(-a[2], a[3], a[4]); let l = grid.get(kk); if (!l) grid.set(kk, l = []); l.push(a); }
+    const used = new Set(), res = new Map();
+    for (const a of all) { if (a[2] < cell * 0.4) { if (Math.abs(a[2]) < cell * 0.4) { res.set(a, [0, a[3], a[4]]); } continue; } let best = null, bd = cell * 1.5;
+      const cx = Math.round(a[2] / cell), cy = Math.round(a[3] / cell), cz = Math.round(a[4] / cell);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) { const l = grid.get((cx + dx) + ',' + (cy + dy) + ',' + (cz + dz)); if (l) for (const b of l) { if (used.has(b)) continue; const d = Math.hypot(a[2] + b[2], a[3] - b[3], a[4] - b[4]); if (d < bd) { bd = d; best = b; } } }
+      if (best) { used.add(best); paired++; const x = (a[2] - best[2]) / 2, y = (a[3] + best[3]) / 2, z = (a[4] + best[4]) / 2; const w = 0.5 + 0.5 * k; res.set(a, [a[2] + (x - a[2]) * w, a[3] + (y - a[3]) * w, a[4] + (z - a[4]) * w]); res.set(best, [best[2] + (-x - best[2]) * w, best[3] + (y - best[3]) * w, best[4] + (z - best[4]) * w]); } }
+    const back = new Map(); for (const m of ms) back.set(m, new THREE.Matrix4().multiplyMatrices(hInv, m.matrixWorld).invert());
+    for (const [a, q] of res) { const p = a[0].geometry.attributes.position; v.set(q[0], q[1], q[2]).applyMatrix4(back.get(a[0])); p.setXYZ(a[1], v.x, v.y, v.z); }
+    for (const m of ms) { syncDups(m.geometry.attributes.position, prepSculpt(m)); m.geometry.attributes.position.needsUpdate = true; } }
+  // 4) fresh lighting on the new shape
+  for (const m of ms) { const g = m.geometry; g.computeVertexNormals(); if (doSub || k > 0.6) smoothNormalsAcrossSeams(g, prepSculpt(m)); g.computeBoundingBox(); g.computeBoundingSphere(); }
+  if (!o.noUndo) pushUndo(rec); needsRender = true; S.lastFix = {spikes, paired, tris: meshes().reduce((s, m) => s + triCount(m.geometry), 0), skipped};
+  if (!o.quiet) toast('✨ Fixed: smoothed' + (spikes ? ', ' + spikes + ' spikes gone' : '') + (doMirror ? ', sides matched' : '') + (doSub ? (skipped ? ', more detail (some parts skipped to keep the phone fast)' : ', more detail') : '') + '. Undo if you don\'t like it.');
+  return rec; }
+
+/* ---------------- ✨ FIX PAINT: no seams, no built-in tint ---------------- */
+function slotTris(sl, fn) { for (const m of sl.meshes) { const g = m.geometry, uv = g.attributes.uv; if (!uv) continue; const idx = g.index, T = triCount(g), ms = [].concat(m.material);
+    const grp = g.groups && g.groups.length ? g.groups : [{start: 0, count: idx ? idx.count : g.attributes.position.count, materialIndex: 0}];
+    for (const gr of grp) { if (ms[gr.materialIndex || 0] !== sl.mat && !(ms.length === 1 && ms[0] === sl.mat)) continue; for (let t = gr.start; t < Math.min(gr.start + gr.count, T * 3); t += 3) fn(m, g, idx ? idx.getX(t) : t, idx ? idx.getX(t + 1) : t + 1, idx ? idx.getX(t + 2) : t + 2); } } }
+function uvMask(sl, pt) { const W = pt.canvas.width, H = pt.canvas.height, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.strokeStyle = '#fff'; g.lineWidth = 1.2; const u = new THREE.Vector2();
+  slotTris(sl, (m, geo, a, b, cc) => { const uv = geo.attributes.uv; g.beginPath(); [a, b, cc].forEach((i, j) => { u.set(uv.getX(i), uv.getY(i)); const [x, y] = uvToPx(pt, u); j ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); g.fill(); g.stroke(); });
+  const d = g.getImageData(0, 0, W, H).data, mask = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) mask[i] = d[i * 4 + 3] > 0 ? 1 : 0; return mask; }
+function dilate(img, mask, passes) { const W = img.width, H = img.height, d = img.data, done = mask.slice(); let changed = 0;
+  for (let p = 0; p < passes; p++) { const add = []; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (done[i]) continue; let r = 0, g = 0, b = 0, a = 0, c = 0;
+      for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, y > 0 ? i - W : -1, y < H - 1 ? i + W : -1]) if (j >= 0 && done[j]) { r += d[j * 4]; g += d[j * 4 + 1]; b += d[j * 4 + 2]; a += d[j * 4 + 3]; c++; }
+      if (c) add.push(i, r / c, g / c, b / c, a / c); }
+    if (!add.length) break; for (let q = 0; q < add.length; q += 5) { const i = add[q]; d[i * 4] = add[q + 1]; d[i * 4 + 1] = add[q + 2]; d[i * 4 + 2] = add[q + 3]; d[i * 4 + 3] = add[q + 4]; done[i] = 1; changed++; } }
+  return changed; }
+function fixPaint(sl, o) { sl = sl || S.active; o = o || {}; if (!sl) { toast('Pick a part first'); return null; } const m = sl.mat, pt = paintTarget(sl), W = pt.canvas.width, H = pt.canvas.height, g = pt.ctx;
+  const before = g.getImageData(0, 0, W, H), matB = {color: m.color ? m.color.getHex() : null, vc: !!m.vertexColors}; let tinted = false;
+  if (m.color && m.color.getHex() !== 0xffffff) { const keep = document.createElement('canvas'); keep.width = W; keep.height = H; keep.getContext('2d').drawImage(pt.canvas, 0, 0);
+    g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = '#' + m.color.getHexString(); g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'destination-in'; g.drawImage(keep, 0, 0); g.restore(); m.color.setHex(0xffffff); tinted = true; }
+  if (m.vertexColors) { const u = new THREE.Vector2(), col = new THREE.Color(); slotTris(sl, (mm, geo, a, b, c) => { const vc = geo.attributes.color; if (!vc) return; col.setRGB((vc.getX(a) + vc.getX(b) + vc.getX(c)) / 3, (vc.getY(a) + vc.getY(b) + vc.getY(c)) / 3, (vc.getZ(a) + vc.getZ(b) + vc.getZ(c)) / 3);
+      const uv = geo.attributes.uv; g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = '#' + col.getHexString(); g.beginPath(); [a, b, c].forEach((i, j) => { u.set(uv.getX(i), uv.getY(i)); const [x, y] = uvToPx(pt, u); j ? g.lineTo(x, y) : g.moveTo(x, y); }); g.closePath(); g.fill(); g.restore(); });
+    m.vertexColors = false; tinted = true; }
+  const mask = uvMask(sl, pt), img = g.getImageData(0, 0, W, H), grown = dilate(img, mask, PHONE ? 8 : 14); g.putImageData(img, 0, 0);
+  m.needsUpdate = true; texDirty.add(pt.tex); const matA = {color: m.color ? m.color.getHex() : null, vc: !!m.vertexColors};
+  const rec = {type: 'multi', recs: [{type: 'paint', pt, before, after: g.getImageData(0, 0, W, H)}, {type: 'mat', m, before: matB, after: matA}]};
+  if (!o.noUndo) pushUndo(rec); renderPartsSoon(); if (!o.quiet) toast('✨ Paint fixed on ' + sl.label + (tinted ? ' - true colours now' : '') + (grown ? ' - seams filled' : ''));
+  return rec; }
+
+/* ---------------- 📷 PHOTO: guide behind the model, realism pass, and real AI photo -> 3D ---------------- */
+async function fileToCanvas(file, max) { const u = URL.createObjectURL(file); try { const img = await loadImage(u); return imgToCanvas(img, max || 1024); } finally { URL.revokeObjectURL(u); } }
+function setGuide(c, file) { S.photo = c; S.photoBox = null; S.photoFile = file || null; const gi = $('#guide'); if (!c) { gi.hidden = true; gi.removeAttribute('src'); $('#guideTools').hidden = true; return; } gi.src = c.toDataURL('image/jpeg', 0.85); gi.hidden = false; gi.style.opacity = +$('#gOpa').value / 100; $('#guideTools').hidden = false; }
+function guideRect() { const r = renderer.domElement.getBoundingClientRect(), c = S.photo, k = Math.min(r.width / c.width, r.height / c.height); return {k, ox: (r.width - c.width * k) / 2, oy: (r.height - c.height * k) / 2, w: r.width, h: r.height}; }
+let NOISE_N = null;
+function detailNormal() { if (NOISE_N) return NOISE_N; const s = 256, c = document.createElement('canvas'); c.width = c.height = s; const g = c.getContext('2d'), img = g.createImageData(s, s), h = new Float32Array(s * s);
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let i = 0; i < s * s; i++) h[i] = rnd() * 0.6; for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) { const w = (Math.sin(x * 0.8) * Math.sin(y * 0.8)) * 0.25; h[y * s + x] += w; } // pores + a fine weave
+  for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) { const i = y * s + x, dx = h[y * s + (x + 1) % s] - h[y * s + (x + s - 1) % s], dy = h[((y + 1) % s) * s + x] - h[((y + s - 1) % s) * s + x], l = Math.hypot(dx, dy, 1);
+    img.data[i * 4] = (-dx / l * 0.5 + 0.5) * 255; img.data[i * 4 + 1] = (-dy / l * 0.5 + 0.5) * 255; img.data[i * 4 + 2] = (1 / l * 0.5 + 0.5) * 255; img.data[i * 4 + 3] = 255; }
+  g.putImageData(img, 0, 0); NOISE_N = new THREE.CanvasTexture(c); NOISE_N.wrapS = NOISE_N.wrapT = THREE.RepeatWrapping; NOISE_N.repeat.set(10, 10); return NOISE_N; }
+function depthPass(cam, W, H) { const rt = new THREE.WebGLRenderTarget(W, H), dm = new THREE.MeshDepthMaterial({depthPacking: THREE.RGBADepthPacking, skinning: true}), hide = [floor, ring], vis = hide.map(o => o.visible);
+  hide.forEach(o => o.visible = false); const bg = scene.background; scene.overrideMaterial = dm; renderer.setRenderTarget(rt); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(scene, cam);
+  const px = new Uint8Array(W * H * 4); renderer.readRenderTargetPixels(rt, 0, 0, W, H, px); renderer.setRenderTarget(null); renderer.setClearColor(0x000000, 0); scene.overrideMaterial = null; scene.background = bg; hide.forEach((o, i) => o.visible = vis[i]); rt.dispose(); dm.dispose();
+  const D = new Float32Array(W * H); for (let i = 0; i < W * H; i++) { const d = px[i * 4 + 3] / 256 + px[i * 4 + 2] / 65536 + px[i * 4 + 1] / 16777216 + px[i * 4] / 4294967296; D[i] = (cam.near * cam.far) / ((cam.far - cam.near) * d - cam.far); } return D; }
+function drawTri(g, img, s, d) { // affine-map the photo triangle s onto the picture triangle d
+  const [x0, y0, x1, y1, x2, y2] = s, [u0, v0, u1, v1, u2, v2] = d, den = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0); if (Math.abs(den) < 1e-6) return;
+  const a = ((u1 - u0) * (y2 - y0) - (u2 - u0) * (y1 - y0)) / den, b = ((v1 - v0) * (y2 - y0) - (v2 - v0) * (y1 - y0)) / den, c = ((u2 - u0) * (x1 - x0) - (u1 - u0) * (x2 - x0)) / den, e = ((v2 - v0) * (x1 - x0) - (v1 - v0) * (x2 - x0)) / den;
+  const cx = (u0 + u1 + u2) / 3, cy = (v0 + v1 + v2) / 3, grow = q => [q[0] + (q[0] - cx) * 0.06 + Math.sign(q[0] - cx) * 0.6, q[1] + (q[1] - cy) * 0.06 + Math.sign(q[1] - cy) * 0.6];
+  const p0 = grow([u0, v0]), p1 = grow([u1, v1]), p2 = grow([u2, v2]);
+  g.save(); g.beginPath(); g.moveTo(p0[0], p0[1]); g.lineTo(p1[0], p1[1]); g.lineTo(p2[0], p2[1]); g.closePath(); g.clip(); g.setTransform(a, b, c, e, u0 - a * x0 - c * y0, v0 - b * x0 - e * y0); g.drawImage(img, 0, 0); g.restore(); }
+async function projectPhoto(o) { o = o || {}; const photo = S.photo; if (!photo || !S.root) return null; const recs = [], vw = renderer.domElement.clientWidth, vh = renderer.domElement.clientHeight;
+  const DW = PHONE ? 192 : 320, DH = Math.max(32, Math.round(DW * vh / vw)), map = o.map || guideRect(), box = S.photoBox, size = Math.max(S.size.x, S.size.y, S.size.z), eps = size * 0.03;
+  const passes = [{cam: camera, flip: false}]; if (o.back !== false) { const bc = camera.clone(), t = controls.target; bc.position.set(2 * t.x - camera.position.x, camera.position.y, 2 * t.z - camera.position.z); bc.lookAt(t); bc.updateMatrixWorld(); passes.push({cam: bc, flip: true}); }
+  const done = new Set(), v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()], w = new THREE.Vector3(), n = new THREE.Vector3(), u = new THREE.Vector2(), pts = new Map(); let drawn = 0, count = 0;
+  const flipped = (() => { const c = document.createElement('canvas'); c.width = photo.width; c.height = photo.height; const g = c.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(photo, 0, 0); return c; })();
+  // colour-only parts (no picture): give them a fresh front/back picture layout, so the photo lands cleanly
+  for (const sl of S.slots) { if (sl.sprite || sl.orig.map || !sl.meshes.size) continue; const it = []; for (const m of sl.meshes) { const before = m.geometry, ng = before.clone(); if (ng.attributes.uv) ng.deleteAttribute('uv'); ng.userData = {prepped: 1}; m.geometry = ng; it.push({m, before}); }
+    ensureUV(sl, 'fb'); for (const x of it) x.after = x.m.geometry; recs.push({type: 'geo', items: it}); if (sl.paint) { sl.paint.tex.dispose(); sl.paint = null; } sl.mat.map = null;
+    if (S.photoAvg && sl.mat.color) { sl.mat.color.set(S.photoAvg); } }
+  for (const sl of S.slots) { if (sl.sprite) continue; if (!sl.meshes.size) continue; for (const m of sl.meshes) if (!m.geometry.attributes.uv) ensureUV(sl, S.entry && S.entry.ai ? 'fb' : null); const pt = paintTarget(sl); pts.set(sl, {pt, before: pt.ctx.getImageData(0, 0, pt.canvas.width, pt.canvas.height)}); }
+  for (const ps of passes) { const cam = ps.cam; cam.updateMatrixWorld(); let fit = null;
+    if (box) { const q = new THREE.Vector3(); let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const m of meshes()) { const P = m.geometry.attributes.position, st = Math.max(1, (P.count / 3000) | 0); m.updateMatrixWorld(); for (let i = 0; i < P.count; i += st) { q.fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld).project(cam); const sx = (q.x + 1) / 2 * map.w, sy = (1 - q.y) / 2 * map.h; if (sx < x0) x0 = sx; if (sx > x1) x1 = sx; if (sy < y0) y0 = sy; if (sy > y1) y1 = sy; } }
+      const bx0 = ps.flip ? photo.width - box[2] : box[0], bx1 = ps.flip ? photo.width - box[0] : box[2]; fit = {x0, y0, sx: (bx1 - bx0) / Math.max(1, x1 - x0), sy: (box[3] - box[1]) / Math.max(1, y1 - y0), bx0, by0: box[1]}; }
+    const D = depthPass(cam, DW, DH), camPos = cam.getWorldPosition(new THREE.Vector3()), img = ps.flip ? flipped : photo;
+    for (const [sl, rec] of pts) { const pt = rec.pt, g = pt.ctx;
+      slotTris(sl, (m, geo, a, b, c) => { const key = m.id + ':' + a + ':' + b + ':' + c; if (done.has(key)) return; const P = geo.attributes.position, uv = geo.attributes.uv; m.updateMatrixWorld();
+        [a, b, c].forEach((i, j) => v[j].fromBufferAttribute(P, i).applyMatrix4(m.matrixWorld)); n.subVectors(v[1], v[0]).cross(w.subVectors(v[2], v[0])).normalize(); w.addVectors(v[0], v[1]).add(v[2]).multiplyScalar(1 / 3);
+        const toCam = camPos.clone().sub(w).normalize(); if (n.dot(toCam) < 0.08) return;
+        const dist = -w.clone().applyMatrix4(cam.matrixWorldInverse).z, cc = w.clone().project(cam); if (cc.x < -1 || cc.x > 1 || cc.y < -1 || cc.y > 1) return;
+        const dx = Math.min(DW - 1, Math.max(0, ((cc.x + 1) / 2 * DW) | 0)), dy = Math.min(DH - 1, Math.max(0, ((cc.y + 1) / 2 * DH) | 0)); if (dist > -D[dy * DW + dx] + eps) return;
+        const s = [], d = []; for (let j = 0; j < 3; j++) { const q = v[j].clone().project(cam); let sx = (q.x + 1) / 2 * map.w, sy = (1 - q.y) / 2 * map.h; let px = fit ? fit.bx0 + (sx - fit.x0) * fit.sx : (sx - map.ox) / map.k, py = fit ? fit.by0 + (sy - fit.y0) * fit.sy : (sy - map.oy) / map.k; s.push(px, py); u.set(uv.getX([a, b, c][j]), uv.getY([a, b, c][j])); const [ux, uy] = uvToPx(pt, u); d.push(ux, uy); }
+        drawTri(g, img, s, d); done.add(key); drawn++; });
+      texDirty.add(pt.tex); count++; if (count % 3 === 0) await new Promise(r => setTimeout(r, 0)); } }
+  for (const [sl, rec] of pts) { const m = sl.mat; const matB = {color: m.color ? m.color.getHex() : null, vc: !!m.vertexColors, nm: m.normalMap || null}; if (m.color) m.color.setHex(0xffffff); m.vertexColors = false;
+    if (o.detail !== false) { const g = rec.pt.ctx, W = rec.pt.canvas.width, H = rec.pt.canvas.height; g.save(); g.globalAlpha = 0.07; g.globalCompositeOperation = 'overlay'; const nc = detailNormal().image; for (let y = 0; y < H; y += 256) for (let x = 0; x < W; x += 256) g.drawImage(nc, x, y); g.restore();
+      if ('normalMap' in m && (m.isMeshStandardMaterial || m.isMeshPhongMaterial)) { m.normalMap = detailNormal(); m.normalScale = new THREE.Vector2(0.35, 0.35); } }
+    m.needsUpdate = true; recs.push({type: 'paint', pt: rec.pt, before: rec.before, after: rec.pt.ctx.getImageData(0, 0, rec.pt.canvas.width, rec.pt.canvas.height)}, {type: 'mat', m, before: matB, after: {color: m.color ? m.color.getHex() : null, vc: false, nm: m.normalMap || null}}); }
+  S.lastProject = {drawn, parts: pts.size}; needsRender = true; return recs; }
+function subjectBox(c) { const g = c.getContext('2d', {willReadFrequently: true}), W = c.width, H = c.height, d = g.getImageData(0, 0, W, H).data; let alpha = false, dark = true;
+  for (let i = 3; i < d.length; i += 4 * 7) if (d[i] < 250) { alpha = true; break; }
+  if (!alpha) for (let x = 0; x < W; x += 4) for (const y of [0, H - 1]) { const k = (y * W + x) * 4; if (d[k] + d[k + 1] + d[k + 2] > 40) { dark = false; break; } }
+  if (!alpha && !dark) return null; let x0 = W, y0 = H, x1 = -1, y1 = -1;
+  for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { const k = (y * W + x) * 4; const on = alpha ? d[k + 3] > 40 : d[k] + d[k + 1] + d[k + 2] > 45; if (on) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; } }
+  return x1 > x0 && y1 > y0 ? [x0, y0, x1, y1] : null; }
+function keyBackground(c) { // the cut-out comes back on black: flood from the edges and make that black see-through, and get the subject's average colour
+  const g = c.getContext('2d', {willReadFrequently: true}), W = c.width, H = c.height, img = g.getImageData(0, 0, W, H), d = img.data, seen = new Uint8Array(W * H), st = [];
+  for (let x = 0; x < W; x++) st.push(x, (H - 1) * W + x); for (let y = 0; y < H; y++) st.push(y * W, y * W + W - 1);
+  while (st.length) { const p = st.pop(); if (seen[p]) continue; seen[p] = 1; const k = p * 4; if (d[k] + d[k + 1] + d[k + 2] > 36) continue; d[k + 3] = 0; const x = p % W; if (x > 0) st.push(p - 1); if (x < W - 1) st.push(p + 1); if (p >= W) st.push(p - W); if (p < W * (H - 1)) st.push(p + W); }
+  let r = 0, gg = 0, b = 0, n = 0; for (let i = 0; i < W * H; i += 3) if (d[i * 4 + 3]) { r += d[i * 4]; gg += d[i * 4 + 1]; b += d[i * 4 + 2]; n++; }
+  g.putImageData(img, 0, 0); S.photoAvg = n ? '#' + [r / n, gg / n, b / n].map(v => Math.round(v).toString(16).padStart(2, '0')).join('') : null; }
+async function cutout(blob) { // free background remover (the TRELLIS space's prep step); null if it is not answering
+  const gc = await loadGradio(); const cl = await Promise.race([gc.Client.connect('trellis-community/TRELLIS'), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 20000))]);
+  const pr = await Promise.race([cl.predict('/preprocess_image', [gc.handle_file(blob)]), new Promise((_, rej) => setTimeout(() => rej(new Error('slow')), 40000))]); const f = pr.data[0]; if (!f || !f.url) return null;
+  const r = await fetch(f.url); if (!r.ok) return null; const b = await r.blob(); const c = await fileToCanvas(b, 1024); keyBackground(c); return {c, blob: b}; }
+async function realism() { if (!S.root) return toast('Pick a model first'); if (!S.photo) return toast('Choose a photo first (📷 Photo guide)'); setLock(true, true); $('#loading').hidden = false; $('#loadTxt').textContent = 'Painting the photo onto the model…';
+  try { await new Promise(r => setTimeout(r, 30)); const recs = [];
+    if (!S.photoBox) { S.photoBox = subjectBox(S.photo); if (!S.photoBox && S.photoFile && navigator.onLine !== false) { $('#loadTxt').textContent = 'Taking the background off your photo…'; try { const cut = await cutout(S.photoFile); if (cut) { const bx = subjectBox(cut.c); if (bx) { S.photo = cut.c; S.photoBox = bx; } } } catch (e) { console.warn('background remover not answering', e && e.message); } $('#loadTxt').textContent = 'Painting the photo onto the model…'; } } const fx = autoFix({strength: 0.3, mirror: false, subdiv: false, noUndo: true, quiet: true}); if (fx) recs.push(fx);
+    const pr = await projectPhoto({}); if (pr) recs.push(...pr); for (const sl of S.slots) if (sl.paint && !sl.sprite) { const r = fixPaint(sl, {noUndo: true, quiet: true}); if (r) recs.push(r); }
+    pushUndo({type: 'multi', recs}); renderParts(); toast('✨ Realism done: photo colours on ' + (S.lastProject ? S.lastProject.drawn : 0) + ' bits of the model. Undo to take it off.'); }
+  catch (e) { console.warn(e); toast('Realism pass failed: ' + (e.message || e)); } finally { $('#loading').hidden = true; } }
+// simple, fast mesh lightening for big AI models (grid clustering), so a 2 GB phone copes
+function lighten(geo, target) { const p = geo.attributes.position, idx = geo.index ? geo.index.array : null, T = triCount(geo); if (T <= target) return geo; geo.computeBoundingBox(); const b = geo.boundingBox, sz = b.getSize(new THREE.Vector3()), mx = Math.max(sz.x, sz.y, sz.z) || 1;
+  const run = r => { const cell = mx / r, map = new Map(), sum = [], rep = new Int32Array(p.count); for (let i = 0; i < p.count; i++) { const k = Math.floor((p.getX(i) - b.min.x) / cell) + ',' + Math.floor((p.getY(i) - b.min.y) / cell) + ',' + Math.floor((p.getZ(i) - b.min.z) / cell); let q = map.get(k); if (q === undefined) { q = sum.length / 4; map.set(k, q); sum.push(0, 0, 0, 0); } rep[i] = q; sum[q * 4] += p.getX(i); sum[q * 4 + 1] += p.getY(i); sum[q * 4 + 2] += p.getZ(i); sum[q * 4 + 3]++; }
+    const tri = []; for (let t = 0; t < T; t++) { const a = rep[idx ? idx[t * 3] : t * 3], c1 = rep[idx ? idx[t * 3 + 1] : t * 3 + 1], c2 = rep[idx ? idx[t * 3 + 2] : t * 3 + 2]; if (a !== c1 && c1 !== c2 && a !== c2) tri.push(a, c1, c2); } return {sum, tri}; };
+  let lo = 16, hi = 400, best = null; for (let s = 0; s < 9; s++) { const mid = (lo + hi) >> 1, r = run(mid); if (r.tri.length / 3 <= target) { best = r; lo = mid + 1; } else hi = mid - 1; } if (!best) best = run(16);
+  const n = best.sum.length / 4, pos = new Float32Array(n * 3); for (let q = 0; q < n; q++) { const c = best.sum[q * 4 + 3] || 1; pos[q * 3] = best.sum[q * 4] / c; pos[q * 3 + 1] = best.sum[q * 4 + 1] / c; pos[q * 3 + 2] = best.sum[q * 4 + 2] / c; }
+  const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.BufferAttribute(pos, 3)); out.setIndex(new THREE.BufferAttribute(new Uint32Array(best.tri), 1)); out.computeVertexNormals(); return out; }
+let gradio = null;
+function loadGradio() { return gradio || (gradio = import('https://cdn.jsdelivr.net/npm/@gradio/client@2.9.0/dist/browser.js').catch(() => import(new URL('studio/vendor/gradio-client.js', location.href).href))); }
+const AI_SPACES = [
+  {id: 'tencent/Hunyuan3D-2', label: 'Hunyuan3D-2 (Tencent, free on Hugging Face)', ep: '/shape_generation', args: f => ({caption: '', image: f, steps: 30, guidance_scale: 5, seed: 1234, octree_resolution: PHONE ? 160 : 224, check_box_rembg: true, num_chunks: 8000, randomize_seed: true}), pick: d => d && d[0] && (d[0].value || d[0])},
+  {id: 'tencent/Hunyuan3D-2.1', label: 'Hunyuan3D-2.1 (Tencent)', ep: '/shape_generation', args: f => ({caption: '', image: f, steps: 30, guidance_scale: 5, seed: 1234, octree_resolution: PHONE ? 160 : 224, check_box_rembg: true, num_chunks: 8000, randomize_seed: true}), pick: d => d && d[0] && (d[0].value || d[0])},
+  {id: 'trellis-community/TRELLIS', label: 'TRELLIS (Microsoft)', pre: '/preprocess_image', ep: '/generate_and_extract_glb', args: f => ({image: f, multiimages: [], seed: 0, ss_guidance_strength: 7.5, ss_sampling_steps: 12, slat_guidance_strength: 3, slat_sampling_steps: 12, multiimage_algo: 'stochastic', mesh_simplify: 0.95, texture_size: 1024}), pick: d => d && (d[2] || d[1])}];
+async function photoBlob(file) { const c = await fileToCanvas(file, 1024), png = /png|webp/i.test(file.type); return {c, blob: await new Promise(r => c.toBlob(r, png ? 'image/png' : 'image/jpeg', 0.92))}; }
+function aiStatus(t) { $('#aiStatus').textContent = t; $('#aiStatus').hidden = !t; $('#loadTxt').textContent = t; }
+async function aiPhoto(file) { if (!file) return; $('#loading').hidden = false; aiStatus('Getting your photo ready…'); S.aiBusy = true;
+  try { let {c, blob} = await photoBlob(file); setGuide(c, file); aiStatus('Waking up the free AI…'); const gc = await loadGradio(); let url = null, used = null, lastErr = null;
+    if (!subjectBox(c)) { aiStatus('Taking the background off your photo…'); try { const cut = await cutout(blob); if (cut) { const bx = subjectBox(cut.c); if (bx) { blob = cut.blob; setGuide(cut.c, file); S.photoBox = bx; } } } catch (e) { console.warn('background remover not answering', e && e.message); } }
+    for (const sp of AI_SPACES) { try { aiStatus('Connecting to ' + sp.label + '…'); const cl = await gc.Client.connect(sp.id, {events: ['data', 'status']}); let input = gc.handle_file(blob);
+        if (sp.pre) { const pr = await cl.predict(sp.pre, [input]); input = pr.data[0]; }
+        const job = cl.submit(sp.ep, sp.args(input)); const t0 = Date.now();
+        for await (const m of job) { if (m.type === 'status') { if (m.stage === 'error') throw new Error(m.message || 'the AI could not do that one');
+            if (m.stage === 'pending') aiStatus(m.position ? 'In the queue - number ' + (m.position + 1) + (m.eta ? ', about ' + Math.round(m.eta) + ' seconds' : '') + ' (' + sp.label + ')' : 'The AI is building your 3D model… ' + Math.round((Date.now() - t0) / 1000) + 's');
+            else if (m.stage === 'generating') aiStatus('The AI is building your 3D model… ' + Math.round((Date.now() - t0) / 1000) + 's'); }
+          if (m.type === 'data') { const f = sp.pick(m.data); url = f && (f.url || (typeof f === 'string' ? f : null)); break; } }
+        if (url) { used = sp; break; } } catch (e) { lastErr = e; console.warn('AI space failed', sp.id, e && e.message || e); } }
+    if (!url) throw lastErr || new Error('no model came back');
+    aiStatus('Downloading your 3D model…'); const r = await fetch(url); if (!r.ok) throw new Error('download failed (' + r.status + ')'); const glb = await r.blob();
+    const rec = {id: 'ai_' + Date.now().toString(36), name: 'My AI model ' + new Date().toLocaleDateString('en-GB'), made: Date.now(), glb, photo: blob, by: used.label};
+    try { await DB.putModel(rec); } catch (_) {}
+    const e = aiEntry(rec); CATALOG.push(e); await select(e); aiStatus('Putting your photo colours on…'); camView('front'); await new Promise(r2 => setTimeout(r2, 60)); renderer.render(scene, camera);
+    await realism(); aiStatus('Done! Made by ' + used.label + '. Sculpt it, paint it, save it.'); S.lastAI = {ok: true, by: used.id, bytes: glb.size}; renderList(); }
+  catch (e) { console.warn(e); S.lastAI = {ok: false, err: String(e && e.message || e)}; aiStatus('The free AI could not make it right now (' + (e && e.message || e) + '). Try again in a minute, or use 📷 Photo guide + ✨ Realism on any model.'); }
+  finally { $('#loading').hidden = true; S.aiBusy = false; } }
+function aiEntry(rec) { return {id: rec.id, cat: 'players', grp: 'f_ai', icon: '✨', name: rec.name, buf: rec.glb, ai: true, note: 'Made by the free AI from your photo. Sculpt, paint and save it like any other model.'}; }
+async function loadAIBuffer(ab, name) { const rec = {id: 'ai_' + Date.now().toString(36), name: name || 'AI model', made: Date.now(), glb: new Blob([ab])}; const e = aiEntry(rec); CATALOG.push(e); await select(e); return e; }
+
 /* ---------------- tabs and buttons ---------------- */
 function setTab(t) { S.mode = t; $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t)); $$('.page').forEach(p => p.hidden = p.id !== 'pg-' + t); $('#pages').scrollTop = 0;
   if (t === 'sculpt') enterSculpt(); else if (t === 'paint') enterPaint(); else hint(t === 'pick' ? '' : S.entry ? 'Spin with one finger, pinch to zoom, two fingers to slide.' : '');
+  if ((t === 'sculpt' || t === 'paint') && !S.locked) setTimeout(() => hint(($('#hint').textContent || '') + '  Tip: tap 🔒 Lock so the model stays still.'), 0);
   controls.enableRotate = true; requestAnimationFrame(resize); }
 function renderSculptTools() { const b = $('#sculptTools'); b.innerHTML = ''; for (const [id, ic, n] of BRUSHES) { const x = document.createElement('button'); x.className = id === brush ? 'on' : ''; x.innerHTML = '<i>' + ic + '</i>' + n; x.dataset.brush = id; x.onclick = () => { brush = id; renderSculptTools(); hint('Sculpt: ' + n + ' brush. Drag on the model.'); }; b.appendChild(x); } }
 function renderPaintTools() { const b = $('#paintTools'); b.innerHTML = ''; for (const [id, ic, n] of PTOOLS) { const x = document.createElement('button'); x.className = id === ptool ? 'on' : ''; x.innerHTML = '<i>' + ic + '</i>' + n; x.dataset.tool = id; x.onclick = () => { ptool = id; renderPaintTools(); }; b.appendChild(x); } }
@@ -434,12 +680,21 @@ function boot() {
   $('#vShot').onclick = () => { renderer.render(scene, camera); renderer.domElement.toBlob(b => { download(b, fileName('screenshot.png')); toast('Screenshot saved'); }, 'image/png'); };
   addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); } if ((e.ctrlKey || e.metaKey) && e.key === 'y') { e.preventDefault(); redo(); } });
   CLASSIC.onTex = () => { needsRender = true; renderPartsSoon(); };
+  $('#lockBtn').onclick = () => setLock(!S.locked); setLock(false, true);
+  $('#fxGo').onclick = () => { if (!S.root) return toast('Pick a model first'); $('#loading').hidden = false; $('#loadTxt').textContent = 'Auto fixing…'; setTimeout(() => { try { autoFix(); } finally { $('#loading').hidden = true; } }, 30); };
+  for (const id of ['#fxMirror', '#fxSub']) $(id).onclick = () => { const b = $(id); b.classList.toggle('on'); b.querySelector('b').textContent = b.classList.contains('on') ? 'ON' : 'OFF'; };
+  $('#pFix').onclick = () => fixPaint(); $('#pUpload').onclick = () => { if (!S.active) return toast('Pick a part first'); $('#fileIn').click(); };
+  $('#gPick').onclick = () => $('#photoIn').click(); $('#photoIn').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; setGuide(await fileToCanvas(f, 1024), f); camView('front'); setLock(true, true); toast('Photo guide on - line the model up with it, then tap ✨ Realism'); };
+  $('#gOpa').oninput = () => { $('#guide').style.opacity = +$('#gOpa').value / 100; }; $('#gOff').onclick = () => setGuide(null); $('#gReal').onclick = realism;
+  $('#aiGo').onclick = () => { if (S.aiBusy) return toast('Still working on the last one'); $('#aiIn').click(); }; $('#aiIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; aiPhoto(f); };
+  (window.FOLDERS || {}).f_ai = ['My AI models', '✨'];
+  DB.allModels().then(list => { for (const r of (list || []).sort((a, b) => a.made - b.made)) CATALOG.push(aiEntry(r)); if (list && list.length) renderList(); }).catch(() => {});
   loop();
   let last = null; try { last = localStorage.getItem('gcs_last'); } catch (_) {}
   const first = CATALOG.find(e => e.id === (new URLSearchParams(location.search).get('m') || last)) || CATALOG.find(e => e.id === 'sheep');
   select(first);
 }
 window.addEventListener('error', e => S.errors.push(String(e.message)));
-S.api = {loadGLB, prepGeometry, bakeSkins, sbox, select: (id, o) => select(CATALOG.find(e => e.id === id), o), setTab, undo, redo, exportGLB, saveMySkin, applyMySkin, resetSkin, applyLook, hitAt, DB, setBrush: b => { brush = b; renderSculptTools(); }, setTool: t => { ptool = t; renderPaintTools(); }, render: () => { renderer.render(scene, camera); }, camera, scene, renderer, controls};
+S.api = {loadGLB, prepGeometry, bakeSkins, sbox, select: (id, o) => select(CATALOG.find(e => e.id === id), o), setTab, undo, redo, exportGLB, saveMySkin, applyMySkin, resetSkin, applyLook, hitAt, DB, setBrush: b => { brush = b; renderSculptTools(); }, setTool: t => { ptool = t; renderPaintTools(); }, render: () => { renderer.render(scene, camera); }, camera, scene, renderer, controls, setLock, autoFix, fixPaint, realism, setGuide, fileToCanvas, aiPhoto, loadAIBuffer, lighten, projectPhoto, meshes, triCount};
 boot();
 })();
