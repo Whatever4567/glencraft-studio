@@ -690,9 +690,9 @@ function gatherSource(root, slots) { S.holder.updateMatrixWorld(true); root.upda
   const Pp = new Float32Array(n * 9), UV = new Float32Array(n * 6), VC = new Float32Array(n * 9), SL = new Int32Array(n); let t = 0;
   for (const o of list) { const g = o.geometry, p = g.attributes.position, M = new THREE.Matrix4().multiplyMatrices(hInv, o.matrixWorld), uv = g.attributes.uv, col = g.attributes.color, idx = g.index, ms = [].concat(o.material), cnt = idx ? idx.count : p.count;
     const grp = g.groups && g.groups.length ? g.groups : [{start: 0, count: cnt, materialIndex: 0}];
-    for (const gr of grp) { const mat = ms[gr.materialIndex || 0] || ms[0]; if (!mat || mat.visible === false || (mat.transparent && mat.opacity < 0.05)) continue; const si = slotOf.has(mat) ? slotOf.get(mat) : -1, useVC = !!mat.vertexColors && col;
+    for (const gr of grp) { const mat = ms[gr.materialIndex || 0] || ms[0]; if (!mat || mat.visible === false || (mat.transparent && mat.opacity < 0.05)) continue; const si = slotOf.has(mat) ? slotOf.get(mat) : -1, useVC = !!mat.vertexColors && col, vcK = col && (col.normalized || !(col.array instanceof Float32Array)) ? (col.array instanceof Uint16Array ? 1 / 65535 : 1 / 255) : 1;
       for (let k = gr.start; k + 2 < Math.min(gr.start + gr.count, cnt) && t < n; k += 3) { for (let j = 0; j < 3; j++) { const i = idx ? idx.getX(k + j) : k + j; v.fromBufferAttribute(p, i).applyMatrix4(M); Pp[t * 9 + j * 3] = v.x; Pp[t * 9 + j * 3 + 1] = v.y; Pp[t * 9 + j * 3 + 2] = v.z;
-          UV[t * 6 + j * 2] = uv ? uv.getX(i) : NaN; UV[t * 6 + j * 2 + 1] = uv ? uv.getY(i) : NaN; VC[t * 9 + j * 3] = useVC ? col.getX(i) : 1; VC[t * 9 + j * 3 + 1] = useVC ? col.getY(i) : 1; VC[t * 9 + j * 3 + 2] = useVC ? col.getZ(i) : 1; } SL[t++] = si; } } }
+          UV[t * 6 + j * 2] = uv ? uv.getX(i) : NaN; UV[t * 6 + j * 2 + 1] = uv ? uv.getY(i) : NaN; VC[t * 9 + j * 3] = useVC ? col.getX(i) * vcK : 1; VC[t * 9 + j * 3 + 1] = useVC ? col.getY(i) * vcK : 1; VC[t * 9 + j * 3 + 2] = useVC ? col.getZ(i) * vcK : 1; } SL[t++] = si; } } }
   return {P: Pp.subarray(0, t * 9), UV, VC, SL, T: t}; }
 // ---- skins: AI upscaler in the cloud first, built-in sharpen if it's busy. Tiny pixel-art skins stay blocky (Glencraft look)
 const upCache = new Map();
