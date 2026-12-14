@@ -379,7 +379,7 @@ function undo() { const r = S.undo.pop(); if (!r) return; doRec(r, 'before'); S.
 function redo() { const r = S.redo.pop(); if (!r) return; doRec(r, 'after'); S.undo.push(r); updUndo(); toast('Redone'); }
 function doRec(r, k) { if (r.type === 'multi') { const L = k === 'before' ? r.recs.slice().reverse() : r.recs; for (const x of L) doRec(x, k); return; }
   if (r.type === 'geo') { for (const it of r.items) { it.m.geometry = it[k]; } needsRender = true; return; }
-  if (r.type === 'mat') { const m = r.m, v = r[k]; if (m.color && v.color != null) m.color.setHex(v.color); m.vertexColors = !!v.vc; if ('nm' in v) m.normalMap = v.nm; m.needsUpdate = true; needsRender = true; return; }
+  if (r.type === 'mat') { const m = r.m, v = r[k]; if (m.color && v.color != null) m.color.setHex(v.color); m.vertexColors = !!v.vc; if ('nm' in v) m.normalMap = v.nm; if (v.em && m.emissive) { m.emissive.setHex(v.em.hex); m.emissiveMap = v.em.map; m.emissiveIntensity = v.em.int; } m.needsUpdate = true; needsRender = true; return; }
   if (r.type === 'shape') for (const it of r.items) setShape(it.m, it[k]); else if (r.type === 'paint') { r.pt.ctx.putImageData(r[k], 0, 0); texDirty.add(r.pt.tex); renderParts(); } needsRender = true; }
 function updUndo() { $('#btnUndo').disabled = !S.undo.length; $('#btnRedo').disabled = !S.redo.length; }
 
@@ -587,10 +587,13 @@ async function projectPhoto(o) { o = o || {}; const photo = S.photo; if (!photo 
         const s = [], d = []; for (let j = 0; j < 3; j++) { const q = v[j].clone().project(cam); let sx = (q.x + 1) / 2 * map.w, sy = (1 - q.y) / 2 * map.h; let px = fit ? fit.bx0 + (sx - fit.x0) * fit.sx : (sx - map.ox) / map.k, py = fit ? fit.by0 + (sy - fit.y0) * fit.sy : (sy - map.oy) / map.k; s.push(px, py); u.set(uv.getX([a, b, c][j]), uv.getY([a, b, c][j])); const [ux, uy] = uvToPx(pt, u); d.push(ux, uy); }
         drawTri(g, img, s, d); done.add(key); drawn++; });
       texDirty.add(pt.tex); count++; if (count % 3 === 0) await new Promise(r => setTimeout(r, 0)); } }
-  for (const [sl, rec] of pts) { const m = sl.mat; const matB = {color: m.color ? m.color.getHex() : null, vc: !!m.vertexColors, nm: m.normalMap || null}; if (m.color) m.color.setHex(0xffffff); m.vertexColors = false;
+  for (const [sl, rec] of pts) { const m = sl.mat; const emB = m.emissive ? {hex: m.emissive.getHex(), map: m.emissiveMap || null, int: m.emissiveIntensity} : null; const matB = {color: m.color ? m.color.getHex() : null, vc: !!m.vertexColors, nm: m.normalMap || null, em: emB}; if (m.color) m.color.setHex(0xffffff); m.vertexColors = false;
     if (o.detail !== false) { const g = rec.pt.ctx, W = rec.pt.canvas.width, H = rec.pt.canvas.height; g.save(); g.globalAlpha = 0.07; g.globalCompositeOperation = 'overlay'; const nc = detailNormal().image; for (let y = 0; y < H; y += 256) for (let x = 0; x < W; x += 256) g.drawImage(nc, x, y); g.restore();
       if ('normalMap' in m && (m.isMeshStandardMaterial || m.isMeshPhongMaterial)) { m.normalMap = detailNormal(); m.normalScale = new THREE.Vector2(0.35, 0.35); } }
-    m.needsUpdate = true; recs.push({type: 'paint', pt: rec.pt, before: rec.before, after: rec.pt.ctx.getImageData(0, 0, rec.pt.canvas.width, rec.pt.canvas.height)}, {type: 'mat', m, before: matB, after: {color: m.color ? m.color.getHex() : null, vc: false, nm: m.normalMap || null}}); }
+    // lift the photo colours so they never look darker than the normal view: let the picture glow a little by itself
+    if (m.emissive && rec.pt.tex) { m.emissive.setHex(0xffffff); m.emissiveMap = rec.pt.tex; m.emissiveIntensity = 0.8; }
+    const emA = m.emissive ? {hex: m.emissive.getHex(), map: m.emissiveMap || null, int: m.emissiveIntensity} : null;
+    m.needsUpdate = true; recs.push({type: 'paint', pt: rec.pt, before: rec.before, after: rec.pt.ctx.getImageData(0, 0, rec.pt.canvas.width, rec.pt.canvas.height)}, {type: 'mat', m, before: matB, after: {color: m.color ? m.color.getHex() : null, vc: false, nm: m.normalMap || null, em: emA}}); }
   S.lastProject = {drawn, parts: pts.size}; needsRender = true; return recs; }
 function subjectBox(c) { const g = c.getContext('2d', {willReadFrequently: true}), W = c.width, H = c.height, d = g.getImageData(0, 0, W, H).data; let alpha = false, dark = true;
   for (let i = 3; i < d.length; i += 4 * 7) if (d[i] < 250) { alpha = true; break; }
