@@ -66,7 +66,7 @@ function disposeRoot() {
     scene.remove(S.holder); }
   for (const sl of S.slots) { for (const t of [sl.orig && sl.orig.map, sl.paint && sl.paint.tex]) if (t) t.dispose(); sl.paint = null; }
   for (const t of S.extraTex || []) t.dispose(); S.extraTex = [];
-  S.root = S.holder = null; S.slots = []; S.active = null; S.clips = []; S.classicWalk = null; S.playing = false; S.undo = []; S.redo = []; S.sculpt = null;
+  S.pro = null; S.root = S.holder = null; S.slots = []; S.active = null; S.clips = []; S.classicWalk = null; S.playing = false; S.undo = []; S.redo = []; S.sculpt = null;
   renderer.renderLists.dispose();
 }
 
@@ -173,7 +173,7 @@ async function select(e, opts) { opts = opts || {}; const my = ++S.loadId; $('#l
     if (S.clips.length) { const idle = S.clips.find(c => /idle/i.test(c.name)) || S.clips[0]; playClip(idle.name); }
     else if (b.classic) { S.playing = false; }
     applyEnv(); if ((e.looks || []).length) applyLook(S.lookIdx || 0, true);
-    camView('reset', true); $('#curName').textContent = e.name + (opts.hd ? ' - HD' : ''); renderAll(); needsRender = true;
+    camView('reset', true); $('#curName').textContent = e.name + (opts.hd ? ' - HD' : ''); renderAll(); needsRender = true; updProUI(); proStatus('');
     if (S.mode === 'sculpt') enterSculpt(); if (S.mode === 'paint') enterPaint();
     try { localStorage.setItem('gcs_last', e.id); } catch (_) {}
   } catch (err) { console.warn(err); S.errors.push(String(err && err.message || err)); toast('Could not load that one - ' + (err && err.message || err)); }
@@ -377,7 +377,7 @@ S.undo = []; S.redo = [];
 function pushUndo(r) { S.undo.push(r); if (S.undo.length > UNDO_MAX) S.undo.shift(); S.redo = []; updUndo(); }
 function undo() { const r = S.undo.pop(); if (!r) return; doRec(r, 'before'); S.redo.push(r); updUndo(); toast('Undone'); }
 function redo() { const r = S.redo.pop(); if (!r) return; doRec(r, 'after'); S.undo.push(r); updUndo(); toast('Redone'); }
-function doRec(r, k) { if (r.type === 'multi') { const L = k === 'before' ? r.recs.slice().reverse() : r.recs; for (const x of L) doRec(x, k); return; }
+function doRec(r, k) { if (r.type === 'pro') { showRoot(r[k]); return; } if (r.type === 'multi') { const L = k === 'before' ? r.recs.slice().reverse() : r.recs; for (const x of L) doRec(x, k); return; }
   if (r.type === 'geo') { for (const it of r.items) { it.m.geometry = it[k]; } needsRender = true; return; }
   if (r.type === 'mat') { const m = r.m, v = r[k]; if (m.color && v.color != null) m.color.setHex(v.color); m.vertexColors = !!v.vc; if ('nm' in v) m.normalMap = v.nm; if (v.em && m.emissive) { m.emissive.setHex(v.em.hex); m.emissiveMap = v.em.map; m.emissiveIntensity = v.em.int; } m.needsUpdate = true; needsRender = true; return; }
   if (r.type === 'shape') for (const it of r.items) setShape(it.m, it[k]); else if (r.type === 'paint') { r.pt.ctx.putImageData(r[k], 0, 0); texDirty.add(r.pt.tex); renderParts(); } needsRender = true; }
@@ -475,14 +475,18 @@ function subdivide(g) { // every triangle becomes 4 (midpoint split); keeps part
   const ni = new Uint32Array(T * 12); for (let t = 0; t < T; t++) { const a = vi(t * 3), b = vi(t * 3 + 1), c = vi(t * 3 + 2), ab = mids[t * 3], bc = mids[t * 3 + 1], ca = mids[t * 3 + 2], o = t * 12;
     ni.set([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca], o); }
   out.setIndex(new THREE.BufferAttribute(ni, 1)); for (const gr of g.groups) out.addGroup(gr.start * 4, gr.count * 4, gr.materialIndex); out.userData = {prepped: 1}; return out; }
+function posHash(g) { const a = g.attributes.position.array; let h = a.length; const st = Math.max(1, (a.length / 4000) | 0); for (let i = 0; i < a.length; i += st) h = (h * 31 + Math.round(a[i] * 1e5)) % 2147483647; return h; }
 function syncDups(p, sc) { for (const [i, d] of sc.dups) for (const j of d) p.setXYZ(j, p.getX(i), p.getY(i), p.getZ(i)); }
 function smoothNormalsAcrossSeams(g, sc) { const nn = g.attributes.normal; if (!nn) return; for (const [i, d] of sc.dups) { let x = nn.getX(i), y = nn.getY(i), z = nn.getZ(i); for (const j of d) { x += nn.getX(j); y += nn.getY(j); z += nn.getZ(j); } const l = Math.hypot(x, y, z) || 1; nn.setXYZ(i, x / l, y / l, z / l); for (const j of d) nn.setXYZ(j, x / l, y / l, z / l); } nn.needsUpdate = true; }
 function autoFix(o) { o = o || {}; if (!S.root) return null; stopAnim(); const k = Math.max(0.01, Math.min(1, o.strength == null ? +$('#fxStr').value / 100 : o.strength));
   const doMirror = o.mirror == null ? $('#fxMirror').classList.contains('on') : o.mirror, doSub = o.subdiv == null ? $('#fxSub').classList.contains('on') : o.subdiv;
   const ms = meshes().filter(m => m.geometry.attributes.position && !m.isSprite); let tris = 0; for (const m of ms) tris += triCount(m.geometry);
   const CAP = PHONE ? 60000 : 200000, rec = {type: 'geo', items: []}; let spikes = 0, skipped = 0;
-  for (const m of ms) { const before = m.geometry; if (!m.userData.origGeo) m.userData.origGeo = before; let g = before.clone(); g.userData = {prepped: 1};
-    if (doSub && !(g.morphAttributes.position && g.morphAttributes.position.length)) { const add = triCount(g) * 3; if (tris + add <= CAP) { const g2 = subdivide(g); g.dispose(); g = g2; tris += add; } else skipped++; }
+  // every press starts again from the shape you had before the first press (never smooths the smoothed copy again)
+  let level = 1; const srcs = new Map();
+  for (const m of ms) { const cur = m.geometry, ch = cur.userData.fix; let src = cur, lv = 1; if (ch && ch.hash === posHash(cur) && ch.src) { src = ch.src; lv = ch.level + 1; } srcs.set(m, {src, lv}); level = Math.max(level, lv); }
+  tris = 0; for (const m of ms) tris += triCount(srcs.get(m).src);
+  for (const m of ms) { const before = m.geometry; if (!m.userData.origGeo) m.userData.origGeo = before; let g = srcs.get(m).src.clone(); g.userData = {prepped: 1};
     m.geometry = g; rec.items.push({m, before, after: g}); }
   // 1) spikes: points sticking out far further than their neighbours get pulled back in
   for (const m of ms) { const g = m.geometry, p = g.attributes.position, sc = prepSculpt(m), C = csrOf(m), n = C.n, P = new Float32Array(n * 3);
@@ -511,10 +515,23 @@ function autoFix(o) { o = o || {}; if (!S.root) return null; stopAnim(); const k
     const back = new Map(); for (const m of ms) back.set(m, new THREE.Matrix4().multiplyMatrices(hInv, m.matrixWorld).invert());
     for (const [a, q] of res) { const p = a[0].geometry.attributes.position; v.set(q[0], q[1], q[2]).applyMatrix4(back.get(a[0])); p.setXYZ(a[1], v.x, v.y, v.z); }
     for (const m of ms) { syncDups(m.geometry.attributes.position, prepSculpt(m)); m.geometry.attributes.position.needsUpdate = true; } }
-  // 4) fresh lighting on the new shape
+  // 4) extra presses add detail: split every triangle into 4 and round off only the new points (capped for the phone)
+  const subTimes = Math.min(3, (doSub ? 1 : 0) + level - 1);
+  for (let s = 0; s < subTimes; s++) for (const m of ms) { const g = m.geometry; if (g.morphAttributes.position && g.morphAttributes.position.length) { if (!s) skipped++; continue; } const add = triCount(g) * 3; if (tris + add > CAP) { skipped++; continue; }
+    const g2 = subdivide(g); m.geometry = g2; tris += add; const sc = prepSculpt(m), C = csrOf(m), p = g2.attributes.position, n = C.n, Pp = new Float32Array(n * 3), L = new Float32Array(n * 3);
+    for (let q = 0; q < n; q++) { const i = C.reps[q]; Pp[q * 3] = p.getX(i); Pp[q * 3 + 1] = p.getY(i); Pp[q * 3 + 2] = p.getZ(i); }
+    for (let st = 0; st < 2; st++) { const f = st ? -0.53 : 0.5; for (let q = 0; q < n; q++) { const a = C.off[q], b = C.off[q + 1]; if (b <= a) { L[q * 3] = L[q * 3 + 1] = L[q * 3 + 2] = 0; continue; } let ax = 0, ay = 0, az = 0; for (let j = a; j < b; j++) { const r = C.nbr[j] * 3; ax += Pp[r]; ay += Pp[r + 1]; az += Pp[r + 2]; } const c = b - a; L[q * 3] = ax / c - Pp[q * 3]; L[q * 3 + 1] = ay / c - Pp[q * 3 + 1]; L[q * 3 + 2] = az / c - Pp[q * 3 + 2]; } for (let q = 0; q < n * 3; q++) Pp[q] += f * L[q]; }
+    for (let q = 0; q < n; q++) p.setXYZ(C.reps[q], Pp[q * 3], Pp[q * 3 + 1], Pp[q * 3 + 2]); syncDups(p, sc); p.needsUpdate = true; if (g !== srcs.get(m).src) g.dispose(); }
+  // safety: a part that got squashed or shrunk (tiny boxy bits do) goes back to how it was - a press must never make it worse
+  let kept = 0; for (const it of rec.items) { const src = srcs.get(it.m).src, g = it.m.geometry; src.computeBoundingBox(); g.computeBoundingBox(); const a = src.boundingBox.getSize(new THREE.Vector3()), b = g.boundingBox.getSize(new THREE.Vector3()), mx = Math.max(a.x, a.y, a.z) || 1;
+    const shrunk = ['x', 'y', 'z'].some(k => a[k] > mx * 0.05 && b[k] < a[k] * 0.9), few = prepSculpt({geometry: src}).reps.length < 40;
+    if (shrunk || few) { const back = src.clone(); back.userData = {prepped: 1}; if (g !== src) g.dispose(); it.m.geometry = back; kept++; } }
+  for (const it of rec.items) it.after = it.m.geometry;
+  // 5) fresh lighting on the new shape
   for (const m of ms) { const g = m.geometry; g.computeVertexNormals(); if (doSub || k > 0.6) smoothNormalsAcrossSeams(g, prepSculpt(m)); g.computeBoundingBox(); g.computeBoundingSphere(); }
-  if (!o.noUndo) pushUndo(rec); needsRender = true; S.lastFix = {spikes, paired, tris: meshes().reduce((s, m) => s + triCount(m.geometry), 0), skipped};
-  if (!o.quiet) toast('✨ Fixed: smoothed' + (spikes ? ', ' + spikes + ' spikes gone' : '') + (doMirror ? ', sides matched' : '') + (doSub ? (skipped ? ', more detail (some parts skipped to keep the phone fast)' : ', more detail') : '') + '. Undo if you don\'t like it.');
+  for (const m of ms) m.geometry.userData.fix = {src: srcs.get(m).src, level, hash: posHash(m.geometry)};
+  if (!o.noUndo) pushUndo(rec); needsRender = true; S.lastFix = {spikes, paired, tris: meshes().reduce((s, m) => s + triCount(m.geometry), 0), skipped, level, kept};
+  if (!o.quiet) toast('✨ Fixed (press ' + level + (level > 1 ? ' - more detail, same smoothness' : '') + '): smoothed' + (spikes ? ', ' + spikes + ' spikes gone' : '') + (doMirror ? ', sides matched' : '') + (doSub ? (skipped ? ', more detail (some parts skipped to keep the phone fast)' : ', more detail') : '') + '. Undo if you don\'t like it.');
   return rec; }
 
 /* ---------------- ✨ FIX PAINT: no seams, no built-in tint ---------------- */
@@ -591,7 +608,7 @@ async function projectPhoto(o) { o = o || {}; const photo = S.photo; if (!photo 
     if (o.detail !== false) { const g = rec.pt.ctx, W = rec.pt.canvas.width, H = rec.pt.canvas.height; g.save(); g.globalAlpha = 0.07; g.globalCompositeOperation = 'overlay'; const nc = detailNormal().image; for (let y = 0; y < H; y += 256) for (let x = 0; x < W; x += 256) g.drawImage(nc, x, y); g.restore();
       if ('normalMap' in m && (m.isMeshStandardMaterial || m.isMeshPhongMaterial)) { m.normalMap = detailNormal(); m.normalScale = new THREE.Vector2(0.35, 0.35); } }
     // lift the photo colours so they never look darker than the normal view: let the picture glow a little by itself
-    if (m.emissive && rec.pt.tex) { m.emissive.setHex(0xffffff); m.emissiveMap = rec.pt.tex; m.emissiveIntensity = 0.8; }
+    if (o.glow !== false && m.emissive && rec.pt.tex) { m.emissive.setHex(0xffffff); m.emissiveMap = rec.pt.tex; m.emissiveIntensity = 0.8; }
     const emA = m.emissive ? {hex: m.emissive.getHex(), map: m.emissiveMap || null, int: m.emissiveIntensity} : null;
     m.needsUpdate = true; recs.push({type: 'paint', pt: rec.pt, before: rec.before, after: rec.pt.ctx.getImageData(0, 0, rec.pt.canvas.width, rec.pt.canvas.height)}, {type: 'mat', m, before: matB, after: {color: m.color ? m.color.getHex() : null, vc: false, nm: m.normalMap || null, em: emA}}); }
   S.lastProject = {drawn, parts: pts.size}; needsRender = true; return recs; }
@@ -654,6 +671,182 @@ async function aiPhoto(file) { if (!file) return; $('#loading').hidden = false; 
 function aiEntry(rec) { return {id: rec.id, cat: 'players', grp: 'f_ai', icon: '✨', name: rec.name, buf: rec.glb, ai: true, note: 'Made by the free AI from your photo. Sculpt, paint and save it like any other model.'}; }
 async function loadAIBuffer(ab, name) { const rec = {id: 'ai_' + Date.now().toString(36), name: name || 'AI model', made: Date.now(), glb: new Blob([ab])}; const e = aiEntry(rec); CATALOG.push(e); await select(e); return e; }
 
+/* ---------------- 🏆 PRO FIX: clean HD rebuild like the pro tools (remesh + bake + AI upscale), AI Rebuild, reference photos ---------------- */
+let proW = null, proSeq = 0; const proJobs = new Map();
+function proWorker() { if (proW) return proW; proW = new Worker(new URL('studio/profix-worker.js?v=3', location.href).href);
+  proW.onmessage = e => { const m = e.data; if (m.progress) { proStatus(m.progress); return; } const j = proJobs.get(m.id); if (!j) return; proJobs.delete(m.id); m.ok ? j.res(m) : j.rej(new Error(m.err)); };
+  proW.onerror = e => { for (const j of proJobs.values()) j.rej(new Error('helper crashed: ' + (e.message || ''))); proJobs.clear(); proW = null; }; return proW; }
+function runWorker(msg, tr) { return new Promise((res, rej) => { const id = ++proSeq; proJobs.set(id, {res, rej}); proWorker().postMessage(Object.assign({id}, msg), tr || []); }); }
+function proStatus(t, kind) { const e = $('#proStatus'); if (e) { e.textContent = t || ''; e.hidden = !t; e.className = 'aistatus' + (kind ? ' ' + kind : ''); } if (!$('#loading').hidden && t) $('#loadTxt').textContent = t; }
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rj) => setTimeout(() => rj(new Error((what || 'step') + ' took too long (busy)')), ms))]);
+const tick = () => new Promise(r => setTimeout(r, 0));
+function cloudWhy(e) { const s = String(e && (e.message || e) || ''); if (/quota|ZeroGPU|GPU duration|exceeded|limit/i.test(s)) return 'out of free AI time (Hugging Face quota) - try again later'; if (/queue|busy|too long|timeout|503|502|504|sleep/i.test(s)) return 'busy right now'; return 'not answering (' + s.slice(0, 60) + ')'; }
+const PRO_CAPS = {low: PHONE ? 20000 : 40000, med: PHONE ? 40000 : 120000, high: PHONE ? 70000 : 250000};
+const PRO_LEVELS = [{f: 0.5, tex: 1024, sharp: 0.3}, {f: 0.65, tex: 2048, sharp: 0.4}, {f: 0.8, tex: 2048, sharp: 0.5}, {f: 0.9, tex: PHONE ? 2048 : 4096, sharp: 0.55}, {f: 1, tex: PHONE ? 2048 : 4096, sharp: 0.6}]; // phone keeps a 2K skin on screen (2 GB safe); "Save HD skin" makes the 4K file
+S.proPreset = 'med'; S.proNoHelperPaint = true; /* painting inside the helper starves some phone GPUs - the page paints in small steps instead */ S.refs = []; S.proUseRefs = true;
+function shownIn(o, root) { for (let x = o; x && x !== root; x = x.parent) if (!x.visible) return false; return true; }
+function gatherSource(root, slots) { S.holder.updateMatrixWorld(true); root.updateMatrixWorld(true); const hInv = new THREE.Matrix4().copy(S.holder.matrixWorld).invert(), v = new THREE.Vector3(), slotOf = new Map(); slots.forEach((sl, i) => slotOf.set(sl.mat, i));
+  let n = 0; const list = []; root.traverse(o => { if (!o.isMesh || o.isSprite || !shownIn(o, root) || !o.geometry.attributes.position) return; list.push(o); n += triCount(o.geometry); });
+  const Pp = new Float32Array(n * 9), UV = new Float32Array(n * 6), VC = new Float32Array(n * 9), SL = new Int32Array(n); let t = 0;
+  for (const o of list) { const g = o.geometry, p = g.attributes.position, M = new THREE.Matrix4().multiplyMatrices(hInv, o.matrixWorld), uv = g.attributes.uv, col = g.attributes.color, idx = g.index, ms = [].concat(o.material), cnt = idx ? idx.count : p.count;
+    const grp = g.groups && g.groups.length ? g.groups : [{start: 0, count: cnt, materialIndex: 0}];
+    for (const gr of grp) { const mat = ms[gr.materialIndex || 0] || ms[0]; if (!mat || mat.visible === false || (mat.transparent && mat.opacity < 0.05)) continue; const si = slotOf.has(mat) ? slotOf.get(mat) : -1, useVC = !!mat.vertexColors && col;
+      for (let k = gr.start; k + 2 < Math.min(gr.start + gr.count, cnt) && t < n; k += 3) { for (let j = 0; j < 3; j++) { const i = idx ? idx.getX(k + j) : k + j; v.fromBufferAttribute(p, i).applyMatrix4(M); Pp[t * 9 + j * 3] = v.x; Pp[t * 9 + j * 3 + 1] = v.y; Pp[t * 9 + j * 3 + 2] = v.z;
+          UV[t * 6 + j * 2] = uv ? uv.getX(i) : NaN; UV[t * 6 + j * 2 + 1] = uv ? uv.getY(i) : NaN; VC[t * 9 + j * 3] = useVC ? col.getX(i) : 1; VC[t * 9 + j * 3 + 1] = useVC ? col.getY(i) : 1; VC[t * 9 + j * 3 + 2] = useVC ? col.getZ(i) : 1; } SL[t++] = si; } } }
+  return {P: Pp.subarray(0, t * 9), UV, VC, SL, T: t}; }
+// ---- skins: AI upscaler in the cloud first, built-in sharpen if it's busy. Tiny pixel-art skins stay blocky (Glencraft look)
+const upCache = new Map();
+const UPSCALERS = [{id: 'bookbot/Image-Upscaling-Playground', ep: '/upscale', args: (f, k) => ({image: f, model: k >= 4 ? 'modelx4' : 'modelx2'})}, {id: 'Nick088/Real-ESRGAN_Pytorch', ep: '/predict', args: (f, k) => ({img: f, size_modifier: String(k)})}];
+function hasAlpha(img) { try { const c = document.createElement('canvas'); c.width = c.height = 32; const g = c.getContext('2d'); g.drawImage(img, 0, 0, 32, 32); const d = g.getImageData(0, 0, 32, 32).data; for (let i = 3; i < d.length; i += 4) if (d[i] < 245) return true; } catch (_) {} return false; }
+async function cloudUpscale(img, k, maxOut) { const gc = await loadGradio(), c0 = imgToCanvas(img, 1024), blob = await new Promise(r => c0.toBlob(r, 'image/png')); let last = null;
+  for (const sp of UPSCALERS) { try { proStatus('🤖 AI upscaler (' + sp.id.split('/')[1] + ') is making the skin sharper…'); const cl = await withTimeout(gc.Client.connect(sp.id), 25000, 'connecting');
+      const r = await withTimeout(cl.predict(sp.ep, sp.args(gc.handle_file(blob), k)), 70000, 'AI upscaler'); const f = r.data[0], u = f && (f.url || f); if (!u || typeof u !== 'string') throw new Error('no picture came back');
+      const res = await fetch(u); if (!res.ok) throw new Error('download ' + res.status); const ou = URL.createObjectURL(await res.blob()); const im = await loadImage(ou); URL.revokeObjectURL(ou); return {c: imgToCanvas(im, maxOut), by: sp.id}; }
+    catch (e) { last = e; console.warn('AI upscaler not working', sp.id, e && e.message || e); } }
+  throw last || new Error('no upscaler'); }
+async function upscaleSkin(img, key, cloud, maxOut) { if (upCache.has(key)) return upCache.get(key); const w = img.width || img.naturalWidth, h = img.height || img.naturalHeight; let out = null, how = 'built-in sharpen';
+  if (w <= 128 && h <= 128) { const k = Math.max(1, Math.floor(1024 / Math.max(w, h))); out = document.createElement('canvas'); out.width = w * k; out.height = h * k; const g = out.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(img, 0, 0, out.width, out.height); how = 'pixel-perfect (blocky Glencraft style)'; }
+  else if (cloud && navigator.onLine !== false && w * h <= 1024 * 1024 && !hasAlpha(img)) { try { const r = await cloudUpscale(img, Math.max(w, h) <= 512 ? 4 : 2, maxOut); out = r.c; how = 'AI upscaled (' + r.by.split('/')[1] + ')'; } catch (e) { S.proNote = 'AI upscaler ' + cloudWhy(e) + ' - used the built-in sharpen instead'; } }
+  if (!out) { const k = Math.max(1, Math.min(2, maxOut / Math.max(w, h))); out = document.createElement('canvas'); out.width = Math.round(w * k); out.height = Math.round(h * k); const g = out.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, out.width, out.height); }
+  const r = {c: out, how}; upCache.set(key, r); return r; }
+async function skinSources(slots, cloud, maxOut) { const out = [], hows = new Set(); let cloudLeft = cloud ? 4 : 0;
+  const order = slots.map((sl, i) => [sl, i]).filter(([sl]) => !sl.sprite).sort((a, b) => { const s = x => { const im = x[0].paint ? x[0].paint.canvas : x[0].mat.map && x[0].mat.map.image; return im ? (im.width || 0) * (im.height || 0) : 0; }; return s(b) - s(a); });
+  for (const [sl, i] of order) { const m = sl.mat, tex = sl.paint ? sl.paint.tex : m.map, img = sl.paint ? sl.paint.canvas : m.map && m.map.image, ok = img && (img.width || img.naturalWidth);
+    const src = {tex: ok ? tex : null, color: m.color ? m.color.clone() : new THREE.Color(1, 1, 1), img: ok ? img : null, up: null, data: null};
+    src.linear = !!(tex && tex.encoding !== THREE.sRGBEncoding);
+    if (ok) { const big = (img.width || img.naturalWidth) > 128; const r = await upscaleSkin(img, (tex.uuid || i) + ':' + (sl.paint ? 'p' + performance.now() : 'o'), big && cloudLeft > 0 && !sl.paint, maxOut); if (big && cloudLeft > 0) cloudLeft--; src.up = r.c; hows.add(r.how);
+      if (src.linear) { if (!r.cg) { const c = document.createElement('canvas'); c.width = r.c.width; c.height = r.c.height; const g = c.getContext('2d', {willReadFrequently: true}); g.drawImage(r.c, 0, 0); const d = g.getImageData(0, 0, c.width, c.height), L = new Uint8Array(256); for (let q = 0; q < 256; q++) { const v = q / 255; L[q] = Math.round(255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055)); } for (let q = 0; q < d.data.length; q += 4) { d.data[q] = L[d.data[q]]; d.data[q + 1] = L[d.data[q + 1]]; d.data[q + 2] = L[d.data[q + 2]]; } g.putImageData(d, 0, 0); r.cg = c; } src.up = r.cg; }
+      const sc = imgToCanvas(img, 512); src.data = sc.getContext('2d', {willReadFrequently: true}).getImageData(0, 0, sc.width, sc.height); if (tex) tex.updateMatrix(); }
+    out[i] = src; }
+  return {src: out, how: [...hows].join(', ') || 'colours only'}; }
+// ---- bake: every new triangle gets its own patch of the new picture, filled from the matching bit of the original (planned in the helper)
+async function bakeSkin(res, G, sources, size, cell, L) { L = L || PRO_LEVELS[0]; const slots = sources.map(s => { if (!s) return null; const t = s.tex, o = {lin: !!s.linear, col: [s.color.r, s.color.g, s.color.b], data: null, w: 0, h: 0, M: null, flipY: false, ws: 1001, wt: 1001};
+    if (s.img && s.data) { o.data = s.data.data.slice(); o.w = s.data.width; o.h = s.data.height; if (t) { t.updateMatrix(); o.M = Array.from(t.matrix.elements); o.flipY = !!t.flipY; o.ws = t.wrapS; o.wt = t.wrapT; } } return o; });
+  for (let i = 0; i < slots.length; i++) if (slots[i] === undefined) slots[i] = null;
+  // pictures go to the helper as plain pixels (works on every phone GPU)
+  const bitmaps = [], tr = [], helperPaint = !S.proNoHelperPaint && typeof OffscreenCanvas !== 'undefined'; for (let i = 0; i < sources.length; i++) { const s = sources[i]; if (!s || !s.up || !helperPaint) { bitmaps[i] = null; continue; } if (!s.up._px) s.up._px = s.up.getContext('2d', {willReadFrequently: true}).getImageData(0, 0, s.up.width, s.up.height); const px = new ImageData(new Uint8ClampedArray(s.up._px.data), s.up.width, s.up.height); bitmaps[i] = px; tr.push(px.data.buffer); }
+  const stats = S.refs.length && S.proUseRefs ? refStats() : null, showMax = PHONE && size > 2048 ? 2048 : size;
+  const pl = await runWorker({op: 'plan', src: G.P.slice(), uv: G.UV, vc: G.VC, sl: G.SL, slots, pos: res.pos.slice(), tri: res.tri, bary: res.bary, size, cell: cell || 0.02, paint: helperPaint, bitmaps, sharp: L.sharp, stats, showMax, fullBlob: showMax < size}, tr);
+  if (pl.bitmap) { const c = document.createElement('canvas'); c.width = c.height = pl.bitmap.width; c.getContext('2d').drawImage(pl.bitmap, 0, 0); pl.bitmap.close(); return {c, uv: pl.uv, drawn: pl.stats.draws, filled: pl.stats.fills, splits: pl.stats.splits, full: pl.full, cleaned: true}; }
+  const c = document.createElement('canvas'); c.width = c.height = size; const g = c.getContext('2d'); g.fillStyle = '#7f7f7f'; g.fillRect(0, 0, size, size); const O = pl.ops, n = O.length / 17, col = new THREE.Color();
+  for (let i = 0; i < n; i++) { const k = i * 17, d = [O[k + 8], O[k + 9], O[k + 10], O[k + 11], O[k + 12], O[k + 13]];
+    if (O[k] === 0) { const src = sources[O[k + 1]], W = src.up.width, H = src.up.height; drawTri(g, src.up, [O[k + 2] * W, O[k + 3] * H, O[k + 4] * W, O[k + 5] * H, O[k + 6] * W, O[k + 7] * H], d);
+      if (O[k + 14] < 0.99 || O[k + 15] < 0.99 || O[k + 16] < 0.99) { col.setRGB(O[k + 14], O[k + 15], O[k + 16]).convertLinearToSRGB(); g.save(); g.globalCompositeOperation = 'multiply'; g.fillStyle = '#' + col.getHexString(); triPath(g, d, 0.8); g.fill(); g.restore(); } }
+    else { col.setRGB(O[k + 14], O[k + 15], O[k + 16]).convertLinearToSRGB(); g.fillStyle = g.strokeStyle = '#' + col.getHexString(); g.lineWidth = 1; triPath(g, d, 0.8); g.fill(); g.stroke(); }
+    if (i % 700 === 699) { proStatus('Painting the new HD skin… ' + Math.round(100 * i / n) + '%'); await tick(); } }
+  return {c, uv: pl.uv, drawn: pl.stats.draws, filled: pl.stats.fills, splits: pl.stats.splits}; }
+function triPath(g, d, grow) { const mx = (d[0] + d[2] + d[4]) / 3, my = (d[1] + d[3] + d[5]) / 3; g.beginPath(); for (let j = 0; j < 3; j++) { const dx = d[j * 2] - mx, dy = d[j * 2 + 1] - my, l = Math.hypot(dx, dy) || 1, x = d[j * 2] + dx / l * grow, y = d[j * 2 + 1] + dy / l * grow; j ? g.lineTo(x, y) : g.moveTo(x, y); } g.closePath(); }
+function refStats() { const rs = S.refs.filter(r => r.box); if (!rs.length) return null; const mu = [0, 0, 0], sq = [0, 0, 0]; let n = 0;
+  for (const r of rs) { const c = imgToCanvas(r.c, 256), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, k = c.width / r.c.width, b = r.box.map(v => v * k);
+    for (let y = b[1] | 0; y < b[3]; y += 2) for (let x = b[0] | 0; x < b[2]; x += 2) { const i = (y * c.width + x) * 4; if (d[i + 3] < 128 || d[i] + d[i + 1] + d[i + 2] < 36) continue; for (let j = 0; j < 3; j++) { mu[j] += d[i + j]; sq[j] += d[i + j] ** 2; } n++; } }
+  if (n < 50) return null; for (let j = 0; j < 3; j++) { mu[j] /= n; sq[j] = Math.sqrt(Math.max(1, sq[j] / n - mu[j] ** 2)); } return {mu, sd: sq, k: 0.22}; }
+function gpuClean(c, amount, stats) { // gentle denoise + sharpen (+ colour match to your photos) done by the graphics chip - no freeze
+  let svg = document.getElementById('gcProSvg'); if (!svg) { svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.id = 'gcProSvg'; svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.style.position = 'absolute'; document.body.appendChild(svg); }
+  const k = amount || 0.4; let cm = '1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0';
+  if (stats) { const sm = imgToCanvas(c, 128), d = sm.getContext('2d').getImageData(0, 0, sm.width, sm.height).data, mu = [0, 0, 0], sq = [0, 0, 0]; let n = 0; for (let i = 0; i < d.length; i += 4) { for (let j = 0; j < 3; j++) { mu[j] += d[i + j]; sq[j] += d[i + j] ** 2; } n++; }
+    const row = j => { const m = mu[j] / n, sd = Math.sqrt(Math.max(1, sq[j] / n - m * m)), kk = stats.k || 0.22, a = 1 - kk + kk * stats.sd[j] / sd, b = kk * (stats.mu[j] - m * stats.sd[j] / sd) / 255; return [j === 0 ? a : 0, j === 1 ? a : 0, j === 2 ? a : 0, 0, b].join(' '); };
+    cm = [row(0), row(1), row(2), '0 0 0 1 0'].join('  '); }
+  const id = 'gcPro' + Math.round(k * 100) + (stats ? 's' + Math.random().toString(36).slice(2, 6) : ''); if (!document.getElementById(id)) svg.insertAdjacentHTML('beforeend', '<filter id="' + id + '" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%"><feGaussianBlur stdDeviation="0.35" result="b"/><feConvolveMatrix in="b" order="3" edgeMode="duplicate" preserveAlpha="true" kernelMatrix="0 ' + (-k) + ' 0 ' + (-k) + ' ' + (1 + 4 * k) + ' ' + (-k) + ' 0 ' + (-k) + ' 0" result="s"/><feColorMatrix in="s" type="matrix" values="' + cm + '"/></filter>');
+  try { const o = document.createElement('canvas'); o.width = c.width; o.height = c.height; const g = o.getContext('2d'); if (!('filter' in g)) return c; g.filter = 'url(#' + id + ')'; g.drawImage(c, 0, 0); g.filter = 'none'; return o; } catch (e) { console.warn('clean-up skipped', e); return c; } }
+function mainMat(slots) { let best = null, bn = -1; for (const sl of slots) { if (sl.sprite) continue; let n = 0; for (const m of sl.meshes) n += m.geometry ? triCount(m.geometry) : 0; if (n > bn) { bn = n; best = sl.mat; } } return best; }
+async function buildProRoot(res, bake, size, L, srcSlots, label) { // clean the picture, make the mesh, keep a full 4K copy for saving
+  let shown = bake.c, full = bake.full || null;
+  if (!bake.cleaned) { proStatus('Cleaning up the skin (denoise + sharpen)…'); await tick(); const c2 = gpuClean(bake.c, L.sharp, S.refs.length && S.proUseRefs ? refStats() : null); if (c2 !== bake.c) { bake.c.width = bake.c.height = 1; bake.c = c2; shown = c2; } }
+  if (!bake.cleaned && PHONE && size > 2048) { full = await new Promise(r => bake.c.toBlob(r, 'image/jpeg', 0.92)); shown = document.createElement('canvas'); shown.width = shown.height = 2048; const s2 = shown.getContext('2d'); s2.imageSmoothingQuality = 'high'; s2.drawImage(bake.c, 0, 0, 2048, 2048); bake.c.width = bake.c.height = 1; }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(res.pos, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(res.nrm, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(bake.uv, 2)); geo.computeBoundingBox(); geo.computeBoundingSphere(); geo.userData = {prepped: 1};
+  const tex = new THREE.CanvasTexture(shown); tex.encoding = THREE.sRGBEncoding; tex.flipY = false; tex.anisotropy = 4; tex.name = 'Pro skin'; tex.format = THREE.RGBFormat;
+  const mm = mainMat(srcSlots); let mat; if (mm && mm.isMeshLambertMaterial) mat = new THREE.MeshLambertMaterial({map: tex}); else if (mm && mm.isMeshPhongMaterial) mat = new THREE.MeshPhongMaterial({map: tex, shininess: mm.shininess}); else mat = new THREE.MeshStandardMaterial({map: tex, roughness: mm && mm.roughness != null ? Math.max(0.45, mm.roughness) : 0.8, metalness: mm && mm.metalness ? Math.min(0.3, mm.metalness) : 0});
+  mat.name = label; const mesh = new THREE.Mesh(geo, mat); mesh.name = label; mesh.frustumCulled = false; const root = new THREE.Group(); root.name = label; root.add(mesh); if (S.wire) mat.wireframe = true;
+  const slots = collectSlots(root), sl = slots[0]; const start = PHONE ? shown : (() => { const s = document.createElement('canvas'); s.width = shown.width; s.height = shown.height; s.getContext('2d').drawImage(shown, 0, 0); return s; })(); sl.paint = {canvas: shown, ctx: shown.getContext('2d'), tex, start};
+  return {root, slots, full, shown}; }
+function freeGPU(st) { if (!st || !st.root) return; st.root.traverse(o => { if (o.isMesh) { o.geometry.dispose(); for (const m of [].concat(o.material)) { if (m.map) m.map.dispose(); } } }); }
+function showRoot(st) { if (!st || !st.root) return; if (S.pro && S.pro.cur && S.pro.cur !== st && st !== S.pro.src && S.pro.cur !== S.pro.src) freeGPU(S.pro.cur); stopAnim(); if (S.root && S.root !== st.root) S.root.visible = false; if (!st.root.parent && S.holder) S.holder.add(st.root); st.root.visible = true; S.root = st.root; S.slots = st.slots; S.active = st.slots.find(s => s.orig.map) || st.slots[0] || null;
+  if (S.pro && st !== S.pro.src) S.pro.cur = st; applyEnv(); renderParts(); if (S.mode === 'sculpt') enterSculpt(); needsRender = true; updProUI(); }
+function proStateNow() { return S.pro && S.root === S.pro.src.root ? S.pro.src : (S.pro && S.pro.cur && S.pro.cur.root === S.root ? S.pro.cur : {root: S.root, slots: S.slots}); }
+function ensurePro() { if (!S.pro || S.pro.entryId !== (S.entry && S.entry.id)) S.pro = {entryId: S.entry.id, src: {root: S.root, slots: S.slots}, cur: null}; return S.pro; }
+async function projectRefsOnto(st) { // paint the reference photos onto the new model from their own side
+  const rs = S.refs.filter(r => r.box && ['left', 'right', 'back', 'front'].includes(r.view)).sort((a, b) => ['left', 'right', 'back', 'front'].indexOf(a.view) - ['left', 'right', 'back', 'front'].indexOf(b.view)); if (!rs.length) return 0;
+  const keep = {photo: S.photo, box: S.photoBox, pos: camera.position.clone(), tgt: controls.target.clone(), rot: S.holder.rotation.y}; let n = 0;
+  try { for (const r of rs) { proStatus('Painting your ' + r.view + ' photo onto the model…'); S.photo = r.c; S.photoBox = r.box; camView(r.view === 'left' || r.view === 'right' ? 'front' : r.view, true); if (r.view === 'left' || r.view === 'right') { const d = camera.position.z; camera.position.set(r.view === 'left' ? d : -d, camera.position.y, 0); controls.update(); }
+      camera.updateMatrixWorld(); const recs = await projectPhoto({back: false, detail: false, glow: false}); if (recs) n += S.lastProject ? S.lastProject.drawn : 0; await tick(); } }
+  finally { S.photo = keep.photo; S.photoBox = keep.box; camera.position.copy(keep.pos); controls.target.copy(keep.tgt); S.holder.rotation.y = keep.rot; controls.update(); }
+  return n; }
+async function proFix(o) { o = o || {}; if (!S.root || !S.entry) return toast('Pick a model first'); if (S.proBusy) return toast('Still working on the last one'); S.proBusy = true; S.proNote = '';
+  const t0 = performance.now(); $('#loading').hidden = false; stopAnim();
+  try { const Pr = ensurePro(), before = proStateNow(), level = Math.min(5, ((S.root.userData.pro || {}).level || 0) + 1), L = PRO_LEVELS[level - 1], cap = PRO_CAPS[S.proPreset] || PRO_CAPS.med, target = Math.max(3000, Math.round(cap * L.f));
+    proStatus('Pro Fix level ' + level + ': reading your original model…'); await tick();
+    const TM = S.proTimes = {}; let tm = performance.now(); const lap = k => { const n = performance.now(); TM[k] = Math.round(n - tm); tm = n; };
+    const G = gatherSource(Pr.src.root, Pr.src.slots); if (!G.T) throw new Error('nothing to fix on this one'); lap('gather');
+    const size = L.tex, cloud = level >= 1 && o.cloud !== false;
+    const [res, sk] = await Promise.all([runWorker({op: 'remesh', pos: G.P.slice(), target, maxVox: PHONE ? 4.5e6 : 12e6, maxRes: PHONE ? 260 : 420}), skinSources(Pr.src.slots, cloud, PHONE ? 2048 : 4096)]);
+    lap('remesh+skins'); proStatus('Painting the new HD skin…'); const bake = await bakeSkin(res, G, sk.src, size, res.stats.cell, L); lap('bake');
+    const st = await buildProRoot(res, bake, size, L, Pr.src.slots, 'Pro Fix level ' + level); st.root.userData.pro = {level}; lap('build');
+    S.holder.add(st.root); showRoot(st); lap('show'); let painted = 0;
+    if (S.refs.length && S.proUseRefs) { painted = await projectRefsOnto(st); }
+    Pr.full = st.full; const tris = res.pos.length / 9, ms = Math.round(performance.now() - t0);
+    pushUndo({type: 'pro', before, after: st});
+    S.lastPro = {level, tris, srcTris: G.T, tex: size, shownTex: st.shown.width, ms, skin: sk.how, note: S.proNote, worker: res.stats, drawn: bake.drawn, filled: bake.filled, splits: bake.splits, refsPainted: painted, lump: (lap('refs'), lumpiness()), times: (lap('lump'), TM)};
+    proStatus('🏆 Level ' + level + ' done in ' + (ms / 1000).toFixed(1) + 's: ' + tris.toLocaleString() + ' triangles (was ' + G.T.toLocaleString() + '), ' + (size >= 4096 ? '4K' : size >= 2048 ? '2K' : '1K') + ' skin, ' + sk.how + (S.proNote ? '. ' + S.proNote : '') + (level < 5 ? '. Tap again for more detail.' : '. That\'s the top level.'), S.proNote ? 'warn' : 'ok');
+    toast('🏆 Pro Fix level ' + level + ' done - tap 👀 to flip before/after');
+    return S.lastPro; }
+  catch (e) { console.warn(e); proStatus('Pro Fix stopped: ' + (e.message || e) + '. Your model was not changed.', 'warn'); return null; }
+  finally { S.proBusy = false; $('#loading').hidden = true; updProUI(); } }
+function lumpiness() { let s = 0, n = 0; for (const m of meshes()) { const C = csrOf(m), p = m.geometry.attributes.position; for (let q = 0; q < C.n; q++) { const a = C.off[q], b = C.off[q + 1]; if (b <= a) continue; const i = C.reps[q]; let x = 0, y = 0, z = 0, el = 0; for (let j = a; j < b; j++) { const r = C.reps[C.nbr[j]]; x += p.getX(r); y += p.getY(r); z += p.getZ(r); el += Math.hypot(p.getX(r) - p.getX(i), p.getY(r) - p.getY(i), p.getZ(r) - p.getZ(i)); } const c = b - a; if (!el) continue; s += Math.hypot(x / c - p.getX(i), y / c - p.getY(i), z / c - p.getZ(i)) / (el / c); n++; } } return n ? +(s / n).toFixed(4) : 0; }
+function setProView(which) { const Pr = S.pro; if (!Pr || !Pr.cur) return; showRoot(which === 'before' ? Pr.src : which === 'after' ? Pr.cur : (S.root === Pr.src.root ? Pr.cur : Pr.src)); }
+function updProUI() { const b = $('#proBA'); if (!b) return; const Pr = S.pro && S.entry && S.pro.entryId === S.entry.id ? S.pro : null, has = !!(Pr && Pr.cur), lv = (S.root && S.root.userData.pro || {}).level || 0;
+  b.disabled = !has; b.innerHTML = '👀 Showing: <b>' + (has && S.root !== Pr.src.root ? 'After' : 'Before') + '</b> (tap to flip)'; b.classList.toggle('on', has && S.root !== Pr.src.root);
+  $('#proLvl').textContent = lv >= 5 ? '(top level)' : '→ level ' + (typeof lv === 'number' ? lv + 1 : 1); $('#pro4k').hidden = !has; }
+async function saveHDSkin() { const Pr = S.pro; if (!Pr) return; const sl = S.slots[0], src = sl.paint ? sl.paint.canvas : sl.mat.map.image; let blob = Pr.full && S.root === (Pr.cur || {}).root ? Pr.full : null;
+  if (!blob) { let c = src; if (c.width < 4096) { const big = document.createElement('canvas'); big.width = big.height = 4096; const g = big.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, 4096, 4096); c = gpuClean(big, 0.35, null); } blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9)); if (c !== src) c.width = c.height = 1; }
+  download(blob, fileName('pro-skin-4k.jpg')); toast('4K skin saved'); }
+// ---- AI Rebuild: snapshots (or your reference photos) -> free cloud image-to-3D -> new clean model, coloured from the original
+function snapView(root, view, px) { px = px || 512; const vis = []; S.holder.traverse(o => { if (o !== S.holder && o.parent === S.holder) { vis.push([o, o.visible]); o.visible = o === root; } }); const hide = [floor, ring], hv = hide.map(o => o.visible); hide.forEach(o => o.visible = false);
+  const cam = new THREE.PerspectiveCamera(30, 1, 0.01, 100), h = S.size.y, w = Math.max(S.size.x, S.size.z), d = Math.max(h, w) * 2.1 + 0.3, ty = h * 0.5; const P = {front: [0, ty, d], back: [0, ty, -d], left: [d, ty, 0], right: [-d, ty, 0]}[view];
+  cam.position.set(P[0], P[1], P[2]); cam.lookAt(0, ty, 0); cam.updateMatrixWorld(); const rot = S.holder.rotation.y; S.holder.rotation.y = 0; S.holder.updateMatrixWorld(true);
+  const rt = new THREE.WebGLRenderTarget(px, px); rt.texture.encoding = THREE.sRGBEncoding; renderer.setRenderTarget(rt); renderer.setClearColor(0xffffff, 1); renderer.clear(); renderer.render(scene, cam); const buf = new Uint8Array(px * px * 4); renderer.readRenderTargetPixels(rt, 0, 0, px, px, buf); renderer.setRenderTarget(null); renderer.setClearColor(0x000000, 0); rt.dispose();
+  S.holder.rotation.y = rot; vis.forEach(([o, v]) => o.visible = v); hide.forEach((o, i) => o.visible = hv[i]); needsRender = true;
+  const c = document.createElement('canvas'); c.width = c.height = px; const g = c.getContext('2d'), im = g.createImageData(px, px); for (let y = 0; y < px; y++) im.data.set(buf.subarray((px - 1 - y) * px * 4, (px - y) * px * 4), y * px * 4); g.putImageData(im, 0, 0); return c; }
+const toBlobP = (c, t) => new Promise(r => c.toBlob(r, t || 'image/png'));
+const REBUILD_SPACES = [
+  {id: 'tencent/Hunyuan3D-2mv', label: 'Hunyuan3D-2mv (many photos)', ep: '/shape_generation', args: (gc, V) => ({caption: '', image: null, mv_image_front: V.front ? gc.handle_file(V.front) : null, mv_image_back: V.back ? gc.handle_file(V.back) : null, mv_image_left: V.left ? gc.handle_file(V.left) : null, mv_image_right: V.right ? gc.handle_file(V.right) : null, steps: 30, guidance_scale: 5, seed: 1234, octree_resolution: PHONE ? 192 : 256, check_box_rembg: true, num_chunks: 8000, randomize_seed: true}), pick: d => d && d[0] && (d[0].value || d[0])},
+  {id: 'tencent/Hunyuan3D-2', label: 'Hunyuan3D-2 (front photo)', ep: '/shape_generation', args: (gc, V) => ({caption: '', image: gc.handle_file(V.front), steps: 30, guidance_scale: 5, seed: 1234, octree_resolution: PHONE ? 192 : 256, check_box_rembg: true, num_chunks: 8000, randomize_seed: true}), pick: d => d && d[0] && (d[0].value || d[0])},
+  {id: 'trellis-community/TRELLIS', label: 'TRELLIS (many photos)', ep: '/generate_and_extract_glb', args: (gc, V, all) => ({image: gc.handle_file(V.front), multiimages: all.map(b => ({image: gc.handle_file(b), caption: null})), seed: 0, ss_guidance_strength: 7.5, ss_sampling_steps: 12, slat_guidance_strength: 3, slat_sampling_steps: 12, multiimage_algo: 'stochastic', mesh_simplify: 0.95, texture_size: 1024}), pick: d => d && (d[2] || d[1])}];
+async function aiRebuild() { if (!S.root || !S.entry) return toast('Pick a model first'); if (S.proBusy) return toast('Still working on the last one'); S.proBusy = true; S.proNote = ''; const t0 = performance.now(); $('#loading').hidden = false; stopAnim();
+  try { const Pr = ensurePro(), before = proStateNow(), V = {}, all = []; let fromRefs = 0;
+    for (const r of S.refs) { if (['front', 'back', 'left', 'right'].includes(r.view) && !V[r.view]) { V[r.view] = r.blob; fromRefs++; } all.push(r.blob); }
+    if (!V.front) { proStatus('Taking snapshots of your model from 4 sides…'); for (const v of ['front', 'back', 'left', 'right']) if (!V[v]) { V[v] = await toBlobP(snapView(Pr.src.root, v)); all.unshift(V[v]); } }
+    proStatus('Waking up the free cloud AI…'); const gc = await loadGradio(); let url = null, used = null, why = [];
+    for (const sp of REBUILD_SPACES) { try { proStatus('Connecting to ' + sp.label + '…'); const cl = await withTimeout(gc.Client.connect(sp.id, {events: ['data', 'status']}), 30000, 'connecting'); const job = cl.submit(sp.ep, sp.args(gc, V, all.slice(0, 6))); const ts = Date.now();
+        const wait = (async () => { for await (const m of job) { if (m.type === 'status') { if (m.stage === 'error') throw new Error(m.message || 'the AI could not do that one');
+              if (m.stage === 'pending' && m.position) proStatus('In the queue at ' + sp.label + ' - number ' + (m.position + 1) + (m.eta ? ', about ' + Math.round(m.eta) + 's' : ''), 'warn'); else proStatus('🤖 ' + sp.label + ' is rebuilding your model… ' + Math.round((Date.now() - ts) / 1000) + 's'); }
+            if (m.type === 'data') { const f = sp.pick(m.data); return f && (f.url || (typeof f === 'string' ? f : null)); } } return null; })();
+        url = await withTimeout(wait, 240000, sp.label); if (url) { used = sp; break; } } catch (e) { why.push(sp.label.split(' ')[0] + ' ' + cloudWhy(e)); console.warn('AI rebuild space failed', sp.id, e && e.message || e); } }
+    if (!url) throw new Error('the cloud AI is ' + (why.join('; ') || 'not answering'));
+    proStatus('Downloading the new shape…'); const r = await fetch(url); if (!r.ok) throw new Error('download failed (' + r.status + ')'); const ab = await r.arrayBuffer();
+    const gl = await new Promise((res, rej) => getLoader().parse(ab, '', res, rej)); gl.scene.updateMatrixWorld(true); const cap = PRO_CAPS[S.proPreset] || PRO_CAPS.med, parts = [];
+    let tot = 0; gl.scene.traverse(o => { if (o.isMesh) tot += triCount(o.geometry); });
+    gl.scene.traverse(o => { if (!o.isMesh) return; let g = o.geometry; const t = triCount(g); if (tot > cap) g = lighten(g, Math.max(500, Math.round(cap * t / tot))); g = g.index ? g.toNonIndexed() : g; g.applyMatrix4(o.matrixWorld); parts.push(g.attributes.position.array); });
+    const n = parts.reduce((s, a) => s + a.length, 0), tgt = new Float32Array(n); let off = 0; for (const a of parts) { tgt.set(a, off); off += a.length; }
+    const G = gatherSource(Pr.src.root, Pr.src.slots); proStatus('Lining the new shape up and matching colours…'); const res = await runWorker({op: 'nearest', pos: G.P.slice(), tgt}, [tgt.buffer]);
+    const sk = await skinSources(Pr.src.slots, true, PHONE ? 2048 : 4096), size = PHONE ? 2048 : 4096, bake = await bakeSkin(res, G, sk.src, size, Math.max(S.size.x, S.size.y, S.size.z) / 120, PRO_LEVELS[3]);
+    const st = await buildProRoot(res, bake, size, PRO_LEVELS[3], Pr.src.slots, 'AI Rebuild'); st.root.userData.pro = {level: 4, ai: used.id}; S.holder.add(st.root); showRoot(st); let painted = 0;
+    if (S.refs.length && S.proUseRefs) painted = await projectRefsOnto(st); Pr.full = st.full; pushUndo({type: 'pro', before, after: st});
+    const ms = Math.round(performance.now() - t0), tris = res.pos.length / 9; S.lastRebuild = {by: used.id, tris, ms, fromRefs, fit: res.stats.fit, yaw: res.stats.yaw, refsPainted: painted, note: S.proNote};
+    proStatus('🤖 AI Rebuild done by ' + used.label + ' in ' + Math.round(ms / 1000) + 's: ' + tris.toLocaleString() + ' triangles, coloured from your original' + (fromRefs ? ' + your photos' : '') + '. Saved as a new model in "My AI models" - your original is safe.' + (why.length ? ' (' + why.join('; ') + ')' : ''), 'ok');
+    saveRebuild(st, used).catch(e => console.warn('could not save the AI rebuild', e)); return S.lastRebuild; }
+  catch (e) { console.warn(e); proStatus('🤖 AI Rebuild: ' + (e.message || e) + '. Nothing was changed - try again in a bit, or use 🏆 Pro Fix (works without the cloud).', 'warn'); return null; }
+  finally { S.proBusy = false; $('#loading').hidden = true; updProUI(); } }
+async function saveRebuild(st, used) { const ex = new THREE.GLTFExporter(), glb = await new Promise((res, rej) => { try { ex.parse(st.root, r => res(new Blob([r], {type: 'model/gltf-binary'})), {binary: true, maxTextureSize: 2048}); } catch (e) { rej(e); } });
+  const rec = {id: 'ai_' + Date.now().toString(36), name: 'AI Rebuild - ' + S.entry.name, made: Date.now(), glb, by: used.label}; try { await DB.putModel(rec); } catch (_) {} CATALOG.push(Object.assign(aiEntry(rec), {note: 'Rebuilt by the free cloud AI from ' + S.entry.name + ', coloured from the original.'})); renderList(); S.lastRebuild.saved = rec.id; }
+// ---- reference photos
+const REF_VIEWS = [['front', 'Front'], ['back', 'Back'], ['left', 'Left side'], ['right', 'Right side'], ['detail', 'Close-up / texture']];
+async function addRefs(files) { for (const f of [].slice.call(files || [])) { try { const c = await fileToCanvas(f, 1024), blob = await toBlobP(c, /png|webp/i.test(f.type) ? 'image/png' : 'image/jpeg'), used = new Set(S.refs.map(r => r.view));
+      const ref = {id: Math.random().toString(36).slice(2, 9), c, blob, name: f.name || 'photo', view: (REF_VIEWS.find(v => v[0] !== 'detail' && !used.has(v[0])) || ['detail'])[0], box: subjectBox(c), thumb: imgToCanvas(c, 128).toDataURL('image/jpeg', 0.7)}; S.refs.push(ref); } catch (e) { console.warn('could not read photo', e); } }
+  renderRefs(); toast(S.refs.length + ' reference photo' + (S.refs.length === 1 ? '' : 's') + ' ready');
+  for (const ref of S.refs) if (!ref.box && !ref.cutTried && navigator.onLine !== false) { ref.cutTried = true; cutout(ref.blob).then(cut => { if (cut) { const bx = subjectBox(cut.c); if (bx) { ref.c = cut.c; ref.box = bx; ref.blob = cut.blob; ref.thumb = imgToCanvas(cut.c, 128).toDataURL('image/jpeg', 0.7); renderRefs(); } } }).catch(e => console.warn('background remover not answering', e && e.message)); } }
+function renderRefs() { const box = $('#refs'); if (!box) return; box.innerHTML = S.refs.length ? '' : '<div class="empty">No photos yet. Add a front, back and sides (and close-ups) - the more the AI has, the better.</div>';
+  for (const r of S.refs) { const d = document.createElement('div'); d.className = 'ref'; d.innerHTML = '<img alt="">' + '<button class="rv"></button><button class="rx" title="Remove">✕</button>'; d.querySelector('img').src = r.thumb; d.querySelector('.rv').textContent = (REF_VIEWS.find(v => v[0] === r.view) || REF_VIEWS[4])[1] + (r.box ? '' : ' ⏳');
+    d.querySelector('.rv').onclick = () => { const i = REF_VIEWS.findIndex(v => v[0] === r.view); r.view = REF_VIEWS[(i + 1) % REF_VIEWS.length][0]; renderRefs(); }; d.querySelector('.rx').onclick = () => { S.refs = S.refs.filter(x => x !== r); renderRefs(); }; box.appendChild(d); } }
 /* ---------------- tabs and buttons ---------------- */
 function setTab(t) { S.mode = t; $$('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t)); $$('.page').forEach(p => p.hidden = p.id !== 'pg-' + t); $('#pages').scrollTop = 0;
   if (t === 'sculpt') enterSculpt(); else if (t === 'paint') enterPaint(); else hint(t === 'pick' ? '' : S.entry ? 'Spin with one finger, pinch to zoom, two fingers to slide.' : '');
@@ -686,6 +879,10 @@ function boot() {
   $('#lockBtn').onclick = () => setLock(!S.locked); setLock(false, true);
   $('#fxGo').onclick = () => { if (!S.root) return toast('Pick a model first'); $('#loading').hidden = false; $('#loadTxt').textContent = 'Auto fixing…'; setTimeout(() => { try { autoFix(); } finally { $('#loading').hidden = true; } }, 30); };
   for (const id of ['#fxMirror', '#fxSub']) $(id).onclick = () => { const b = $(id); b.classList.toggle('on'); b.querySelector('b').textContent = b.classList.contains('on') ? 'ON' : 'OFF'; };
+  $$('#proPreset button').forEach(b => b.onclick = () => { S.proPreset = b.dataset.p; $$('#proPreset button').forEach(x => x.classList.toggle('on', x === b)); });
+  $('#proGo').onclick = () => proFix(); $('#proAI').onclick = () => aiRebuild(); $('#proBA').onclick = () => setProView(); $('#proUndo').onclick = undo; $('#pro4k').onclick = saveHDSkin;
+  $('#refAdd').onclick = () => $('#refIn').click(); $('#refIn').onchange = e => { const f = e.target.files; addRefs(f).finally(() => { e.target.value = ''; }); };
+  $('#refUse').onclick = () => { S.proUseRefs = !S.proUseRefs; $('#refUse').classList.toggle('on', S.proUseRefs); $('#refUse').querySelector('b').textContent = S.proUseRefs ? 'ON' : 'OFF'; }; renderRefs(); updProUI();
   $('#pFix').onclick = () => fixPaint(); $('#pUpload').onclick = () => { if (!S.active) return toast('Pick a part first'); $('#fileIn').click(); };
   $('#gPick').onclick = () => $('#photoIn').click(); $('#photoIn').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; setGuide(await fileToCanvas(f, 1024), f); camView('front'); setLock(true, true); toast('Photo guide on - line the model up with it, then tap ✨ Realism'); };
   $('#gOpa').oninput = () => { $('#guide').style.opacity = +$('#gOpa').value / 100; }; $('#gOff').onclick = () => setGuide(null); $('#gReal').onclick = realism;
@@ -698,6 +895,6 @@ function boot() {
   select(first);
 }
 window.addEventListener('error', e => S.errors.push(String(e.message)));
-S.api = {loadGLB, prepGeometry, bakeSkins, sbox, select: (id, o) => select(CATALOG.find(e => e.id === id), o), setTab, undo, redo, exportGLB, saveMySkin, applyMySkin, resetSkin, applyLook, hitAt, DB, setBrush: b => { brush = b; renderSculptTools(); }, setTool: t => { ptool = t; renderPaintTools(); }, render: () => { renderer.render(scene, camera); }, camera, scene, renderer, controls, setLock, autoFix, fixPaint, realism, setGuide, fileToCanvas, aiPhoto, loadAIBuffer, lighten, projectPhoto, meshes, triCount};
+S.api = {loadGLB, prepGeometry, bakeSkins, sbox, select: (id, o) => select(CATALOG.find(e => e.id === id), o), setTab, undo, redo, exportGLB, saveMySkin, applyMySkin, resetSkin, applyLook, hitAt, DB, setBrush: b => { brush = b; renderSculptTools(); }, setTool: t => { ptool = t; renderPaintTools(); }, render: () => { renderer.render(scene, camera); }, camera, scene, renderer, controls, setLock, autoFix, fixPaint, proFix, aiRebuild, setProView, addRefs, lumpiness, snapView, gatherSource, posHash, pro: () => S.pro, upCache, realism, setGuide, fileToCanvas, aiPhoto, loadAIBuffer, lighten, projectPhoto, meshes, triCount};
 boot();
 })();

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0d0f14">
 <title>Glencraft Studio - Model, Sculpt &amp; Skin Workshop</title>
 <link rel="icon" href="assets/ui/icon-192.png">
-<link rel="stylesheet" href="studio/style.css?v=2">
+<link rel="stylesheet" href="studio/style.css?v=3">
 </head>
 <body>
 <div id="app" data-studio="glencraft-studio">
@@ -54,6 +54,22 @@
               <button id="fxSub" class="big tog">💎 Add more detail (smoother): <b>OFF</b></button>
               <button id="fxGo" class="big go">✨ Auto Fix</button>
             </div>
+          </div>
+          <div class="fixbox pro">
+            <h3>🏆 Pro Fix <small>rebuilds your model clean and HD, like the pro tools do. Tap again for even more detail - it always starts from your original, so it never melts.</small></h3>
+            <div class="seg" id="proPreset"><button data-p="low">Light (fast)</button><button data-p="med" class="on">Medium</button><button data-p="high">High (big)</button></div>
+            <div class="btns">
+              <button id="proGo" class="big go">🏆 Pro Fix <span id="proLvl">→ level 1</span></button>
+              <button id="proAI" class="big go ai">🤖 AI Rebuild (free cloud AI)</button>
+              <button id="proBA" class="big tog" disabled>👀 Showing: <b>Before</b></button>
+              <button id="proUndo" class="big">↩ Undo</button>
+              <button id="pro4k" class="big" hidden>⬇ Save HD skin</button>
+            </div>
+            <div id="proStatus" class="aistatus" hidden></div>
+            <h4>📷 Reference photos <small>front, back, sides, close-ups - the AI and the paint use them</small></h4>
+            <div id="refs" class="refs"></div>
+            <div class="btns"><button id="refAdd" class="big">📷 Add reference photos</button><button id="refUse" class="big tog on">🎨 Use my photos: <b>ON</b></button></div>
+            <input id="refIn" type="file" accept="image/*" multiple hidden>
           </div>
           <div class="btns">
             <button id="sMirror" class="big tog on">⇋ Mirror left/right: ON</button>
@@ -130,13 +146,13 @@ if (window.caches) caches.keys().then(ks => ks.forEach(k => /^glencraft-(page|mo
 <script src="studio/vendor/OrbitControls.js"></script>
 <script src="studio/vendor/GLTFExporter.js"></script>
 <script src="assets/models/lib.js"></script>
-<script src="studio/classic.js?v=2"></script>
-<script src="studio/mobx.js?v=2"></script>
-<script src="studio/catalog-blocks.js?v=2"></script>
-<script src="studio/catalog.js?v=2"></script>
+<script src="studio/classic.js?v=3"></script>
+<script src="studio/mobx.js?v=3"></script>
+<script src="studio/catalog-blocks.js?v=3"></script>
+<script src="studio/catalog.js?v=3"></script>
 <script src="studio/catalog-ai.js?v=1"></script>
-<script src="studio/catalog-history.js?v=2"></script>
-<script src="studio/catalog-mobs.js?v=2"></script>
-<script src="studio/app.js?v=2"></script>
+<script src="studio/catalog-history.js?v=3"></script>
+<script src="studio/catalog-mobs.js?v=3"></script>
+<script src="studio/app.js?v=3"></script>
 </body>
 </html>
